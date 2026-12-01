@@ -3,7 +3,12 @@ package review
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +43,8 @@ type mineOptions struct {
 	// MaxFixLines skips a fix that rewrote more old lines than this: a broad rewrite is a refactor or a redesign, and its
 	// lines say little about where a bug was. Zero means no limit.
 	MaxFixLines int
+	// KeepRedesigns keeps a fix that rewrote a declaration (see redesigns). They are left out otherwise.
+	KeepRedesigns bool
 }
 
 var (
@@ -151,6 +158,147 @@ func codeLine(text string) bool {
 	return true
 }
 
+// declarations lists a Go file's top-level declarations by name, each printed without comments, function bodies or
+// layout: a function is its signature, and a constant, a package variable or a type is its whole specification. It is
+// read from the parsed file, so a grouped or multi-line declaration counts like a one-line one, and declaration-shaped
+// text in a comment or a string counts for nothing. It reports false for a file that does not parse.
+func declarations(src string) (map[string]string, bool) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, false
+	}
+	ok := true
+	show := func(node ast.Node) string {
+		// A function literal's body is behaviour, like a declared function's: only its signature is the design.
+		ast.Inspect(node, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncLit:
+				x.Body = &ast.BlockStmt{}
+			case *ast.BasicLit:
+				// The text is normalised for layout below; a string's own spaces are content, so they are encoded first.
+				if x.Kind == token.STRING || x.Kind == token.CHAR {
+					x.Value = hex.EncodeToString([]byte(x.Value))
+				}
+			case *ast.Field:
+				x.Doc, x.Comment = nil, nil
+			case *ast.ValueSpec:
+				x.Doc, x.Comment = nil, nil
+			case *ast.TypeSpec:
+				x.Doc, x.Comment = nil, nil
+			}
+			return true
+		})
+		var text strings.Builder
+		if err := printer.Fprint(&text, fset, node); err != nil {
+			ok = false
+		}
+		// A parameter list written over several lines prints with line breaks and a closing comma; neither is design.
+		return strings.NewReplacer("( ", "(", ", )", ")").Replace(strings.Join(strings.Fields(text.String()), " "))
+	}
+	out := map[string]string{}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			key := "func " + d.Name.Name
+			if d.Recv != nil && len(d.Recv.List) > 0 {
+				key = "func " + show(d.Recv.List[0].Type) + "." + d.Name.Name
+			}
+			d.Body, d.Doc = nil, nil
+			out[key] = show(d)
+		case *ast.GenDecl:
+			// A constant without a value repeats the one above it, and iota is the constant's place in its group:
+			// both are part of what the constant is, so a constant that moved or inherits another value has changed.
+			inherited, counts := "", false
+			for i, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					out["type "+s.Name.Name] = show(s)
+				case *ast.ValueSpec:
+					text := show(s)
+					if d.Tok == token.CONST {
+						if len(s.Values) > 0 {
+							var parts []string
+							counts = false
+							if s.Type != nil {
+								parts = append(parts, show(s.Type))
+							}
+							for _, value := range s.Values {
+								parts = append(parts, "= "+show(value))
+								ast.Inspect(value, func(n ast.Node) bool {
+									if id, isID := n.(*ast.Ident); isID && id.Name == "iota" {
+										counts = true
+									}
+									return true
+								})
+							}
+							inherited = strings.Join(parts, " ")
+						} else {
+							text += " " + inherited
+						}
+						if counts {
+							text += " iota " + strconv.Itoa(i)
+						}
+					}
+					for _, name := range s.Names {
+						if name.Name != "_" {
+							out[d.Tok.String()+" "+name.Name] = text
+						}
+					}
+				}
+			}
+		}
+	}
+	return out, ok
+}
+
+// redesigned reports whether the new version of a Go file removes or rewrites a top-level declaration of the old one:
+// a function's signature, a constant, a type or a package variable. A declaration the new version only adds, a changed
+// function body and a file that does not parse are not redesigns.
+func redesigned(old, updated string) bool {
+	before, ok := declarations(old)
+	if !ok {
+		return false
+	}
+	after, ok := declarations(updated)
+	if !ok {
+		return false
+	}
+	for name, text := range before {
+		if after[name] != text {
+			return true
+		}
+	}
+	return false
+}
+
+// redesigns reports a fix that removes or rewrites a top-level declaration in one of the files whose old lines it
+// changed (see redesigned). Such a fix changes how the code is built (a new parameter, another limit), and the other
+// lines it rewrote were adapted to that, not wrong when they were written. Measured on this repository: every case
+// mined from such fixes scored near zero with two different reviewers that answered every time.
+func redesigns(ctx context.Context, dir, fix string, ranges []changedRange) bool {
+	seen := map[string]bool{}
+	for _, r := range ranges {
+		if seen[r.path] {
+			continue
+		}
+		seen[r.path] = true
+		old, err := gitOut(ctx, dir, "show", fix+"^:"+r.path)
+		if err != nil {
+			continue
+		}
+		// A file the fix deleted has no new version: every declaration it had is removed.
+		updated, err := gitOut(ctx, dir, "show", fix+":"+r.path)
+		if err != nil {
+			updated = "package deleted\n"
+		}
+		if redesigned(old, updated) {
+			return true
+		}
+	}
+	return false
+}
+
 // mergeLines turns line numbers into ranges, joining those no more than gap lines apart.
 func mergeLines(lines []int, gap int) [][2]int {
 	slices.Sort(lines)
@@ -186,7 +334,7 @@ func mineHistory(ctx context.Context, dir string, opts mineOptions) ([]minedCase
 		}
 		perIntro := map[string]map[string][]int{}
 		ranges := parseOldRanges(diff)
-		if opts.MaxFixLines > 0 && oldLines(ranges) > opts.MaxFixLines {
+		if opts.MaxFixLines > 0 && oldLines(ranges) > opts.MaxFixLines || !opts.KeepRedesigns && redesigns(ctx, dir, fix, ranges) {
 			continue
 		}
 		for _, r := range ranges {
@@ -310,6 +458,78 @@ func TestMineHistory_IgnoresNonFixesAndTestOnlyFixes(t *testing.T) {
 	cases, err := mineHistory(t.Context(), dir, mineOptions{Scan: 20, MinBytes: 1, MaxBytes: 100_000})
 	require.NoError(t, err)
 	require.Empty(t, cases, "a change to a non-fix subject, or to tests only, is not mined")
+}
+
+func TestRedesigned(t *testing.T) {
+	for name, pair := range map[string][2]string{
+		"a new parameter":                    {"func A(x int) int { return x }", "func A(x, y int) int { return x }"},
+		"a parameter of a multi-line func":   {"func A(\n\tx int,\n\ty int,\n) int {\n\treturn x\n}", "func A(\n\tx int,\n\ty string,\n) int {\n\treturn x\n}"},
+		"a struct parameter":                 {"func A(x struct{ X int }) {}", "func A(x struct{ X string }) {}"},
+		"a method's receiver":                {"type T int\nfunc (t T) A() {}", "type T int\nfunc (t *T) A() {}"},
+		"a removed function":                 {"func A() {}\nfunc B() {}", "func A() {}"},
+		"a removed constant":                 {"const gateTimeout = 15", ""},
+		"a constant in a group":              {"const (\n\ta = 1\n\tlimit = 10\n)", "const (\n\ta = 1\n\tlimit = 20\n)"},
+		"a variable in a group":              {"var (\n\ta = 1\n\tlimit = 10\n)", "var (\n\ta = 1\n\tlimit int64 = 10\n)"},
+		"a field of a struct":                {"type T struct {\n\tName string\n\tTimeout int\n}", "type T struct {\n\tName string\n\tTimeout int64\n}"},
+		"a type in a group":                  {"type (\n\tA int\n\tB int\n)", "type (\n\tA int\n\tB string\n)"},
+		"a space in a constant's string":     {"const s = \"a b\"", "const s = \"a  b\""},
+		"a space in a raw string":            {"var s = `a b`", "var s = `a\tb`"},
+		"a struct tag":                       {"type T struct {\n\tA int `json:\"a\"`\n}", "type T struct {\n\tA int `json:\"a, b\"`\n}"},
+		"two iota constants swapped":         {"const (\n\ta = iota\n\tb = iota\n)", "const (\n\tb = iota\n\ta = iota\n)"},
+		"a constant before iota constants":   {"const (\n\ta = iota\n\tb\n)", "const (\n\tzero = iota\n\ta\n\tb\n)"},
+		"a repeated constant's source value": {"const (\n\ta = 1\n\tb\n)", "const (\n\ta = 2\n\tb\n)"},
+		"the signature of a function value":  {"var f = func(x int) int { return x }", "var f = func(x, y int) int { return x }"},
+	} {
+		require.True(t, redesigned("package p\n"+pair[0]+"\n", "package p\n"+pair[1]+"\n"), name)
+	}
+	for name, pair := range map[string][2]string{
+		"a changed body":                    {"func A(n int) int {\n\treturn n + 1\n}", "func A(n int) int {\n\treturn n\n}"},
+		"a one-line function's body":        {"func F() int { return 1 }", "func F() int { return 2 }"},
+		"a new function":                    {"func A() {}", "func A() {}\nfunc New() {}"},
+		"a new constant in a group":         {"const (\n\ta = 1\n)", "const (\n\ta = 1\n\tb = 2\n)"},
+		"a local variable":                  {"func A() {\n\tvar x int\n\t_ = x\n}", "func A() {\n\tvar x int64\n\t_ = x\n}"},
+		"a signature laid out again":        {"func A(x int, y int) int { return x }", "func A(\n\tx int,\n\ty int,\n) int {\n\treturn x\n}"},
+		"the body of a function value":      {"var f = func(x int) int { return x }", "var f = func(x int) int { return x + 1 }"},
+		"a declaration in a block comment":  {"/*\nfunc Old(x int) {}\nconst limit = 1\n*/\nfunc A() {}", "/*\nfunc Old(y string) {}\n*/\nfunc A() {}"},
+		"a declaration in a string":         {"func A() string {\n\treturn `\nfunc Old(x int) {}\nvar limit = 1\n`\n}", "func A() string {\n\treturn `\ntype T int\n`\n}"},
+		"a comment on a declaration":        {"// A is old.\nfunc A() {}\nconst limit = 1 // old", "// A is new.\nfunc A() {}\nconst limit = 1 // new"},
+		"a constant after iota constants":   {"const (\n\ta = iota\n\tb\n)", "const (\n\ta = iota\n\tb\n\tc\n)"},
+		"a constant before plain constants": {"const (\n\ta = 1\n\tb = 2\n)", "const (\n\tzero = 0\n\ta = 1\n\tb = 2\n)"},
+		"a comment on a struct field":       {"type T struct {\n\t// A is old.\n\tA int // old\n}", "type T struct {\n\t// A is new.\n\tA int // new\n}"},
+		"nothing":                           {"func A() {}", "func A() {}"},
+		"a version that does not parse":     {"func A() {}", "func A( {"},
+	} {
+		require.False(t, redesigned("package p\n"+pair[0]+"\n", "package p\n"+pair[1]+"\n"), name)
+	}
+}
+
+func TestMineHistory_LeavesOutAFixThatRewritesAGroupedConstant(t *testing.T) {
+	dir := t.TempDir()
+	histGit(t, dir, "init", "-q", "-b", "main")
+	histCommit(t, dir, "base.go", "package p\n", "base")
+	body := "package p\n\nconst (\n\tfirst = 1\n\tlimit = 10\n)\n\nfunc Page(n int) int {\n\tif n > limit {\n\t\treturn limit\n\t}\n\treturn n + first\n}\n"
+	histCommit(t, dir, "page.go", body, "Add paging")
+	histCommit(t, dir, "page.go", strings.NewReplacer("limit = 10", "limit = 20", "return n + first", "return n").Replace(body), "fix(page): allow twenty")
+
+	cases, err := mineHistory(t.Context(), dir, mineOptions{Scan: 20, MinBytes: 1, MaxBytes: 100_000})
+	require.NoError(t, err)
+	require.Empty(t, cases, "a constant inside a group is a declaration like any other")
+}
+
+func TestMineHistory_LeavesOutAFixThatRedesigns(t *testing.T) {
+	dir := t.TempDir()
+	histGit(t, dir, "init", "-q", "-b", "main")
+	histCommit(t, dir, "base.go", "package p\n", "base")
+	body := "package p\n\nconst limit = 10\n\nfunc Page(n int) int {\n\tif n > limit {\n\t\treturn limit\n\t}\n\treturn n\n}\n"
+	histCommit(t, dir, "page.go", body, "Add paging")
+	histCommit(t, dir, "page.go", strings.NewReplacer("const limit = 10", "const most = 20", "n > limit", "n > most", "return limit", "return most").Replace(body), "fix(page): allow twenty")
+
+	cases, err := mineHistory(t.Context(), dir, mineOptions{Scan: 20, MinBytes: 1, MaxBytes: 100_000})
+	require.NoError(t, err)
+	require.Empty(t, cases, "a fix that rewrote a constant adapted the other lines; they were not bugs")
+	kept, err := mineHistory(t.Context(), dir, mineOptions{Scan: 20, MinBytes: 1, MaxBytes: 100_000, KeepRedesigns: true})
+	require.NoError(t, err)
+	require.Len(t, kept, 1)
 }
 
 func TestCodeLine(t *testing.T) {

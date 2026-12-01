@@ -31,6 +31,24 @@ func TestProviderModelResolution(t *testing.T) {
 	require.ErrorIs(t, err, ErrModelName)
 }
 
+func TestAModelThePrimaryLacksRunsOnTheFirstBackupThatHasIt(t *testing.T) {
+	catalog := []string{"subscriptions/claude-haiku-5-5", "openrouter/claude-haiku-5-5", "copilot/gpt-6-luna", "copilot/claude-haiku-5.5", "fast/gpt-6-luna"}
+	policy := NewProviderPolicy("subscriptions", []string{"openrouter", "copilot", "fast"})
+	route, err := ResolveModelReference("judges", "gpt-6-luna", policy, catalog)
+	require.NoError(t, err)
+	require.Equal(t, "copilot/gpt-6-luna", route.Primary)
+	require.Equal(t, []string{"fast/gpt-6-luna"}, route.Fallbacks)
+	_, err = ResolveModelReference("judges", "gpt-6-luna", &ProviderPolicy{Primary: "subscriptions"}, catalog)
+	require.ErrorIs(t, err, ErrModelName, "no provider in the order has it")
+	expert := ModelName(DefaultExpertModel)
+	route, err = ResolveModelReference("expert", expert, NewProviderPolicy("a", []string{"b"}), []string{"a/claude-opus-5.5", "b/" + expert})
+	require.NoError(t, err)
+	require.Equal(t, "b/"+expert, route.Primary, "the exact model on a backup wins over a stand-in on the first provider")
+	require.Empty(t, route.Fallbacks)
+	_, err = ResolveModelReference("model", "Sonnet 5.5", NewProviderPolicy("a", []string{"b", "c"}), []string{"a/claude-opus-5.5", "b/claude-sonnet-5-5", "b/claude-sonnet-5.5", "c/claude-sonnet-5-5"})
+	require.ErrorIs(t, err, ErrAmbiguousModel, "an ambiguous name on a backup is reported, not skipped for a later provider")
+}
+
 func TestDefaultFableFallsBackToOpusOnAProviderWithoutIt(t *testing.T) {
 	policy := &ProviderPolicy{Primary: "copilot"}
 	route, err := ResolveModelReference("expert", ModelName(DefaultExpertModel), policy, []string{"copilot/claude-opus-5.5", "copilot/claude-sonnet-5.5"})

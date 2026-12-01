@@ -85,7 +85,8 @@ codeforge provider set devpass copilot openrouter
 codeforge models apply
 ```
 
-- The first name is the **primary**. Every model name, such as **Sonnet 5.5**, runs there.
+- The first name is the **primary**. Every model name, such as **Sonnet 5.5**, runs there when the primary has that model.
+- A model the primary does not have runs on the first backup that has it. Only the providers listed after that backup are its backups; the primary is not tried for it.
 - The rest are **backups**, tried in the order you list them. You can list as many as you have connected.
 - `models apply` writes the order into Empryo and asks first. Until then, nothing changes in Empryo.
 

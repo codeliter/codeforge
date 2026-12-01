@@ -272,8 +272,22 @@ func ResolveModelReference(role, ref string, policy *ProviderPolicy, catalog []s
 	}
 	var err error
 	route.Primary, err = CatalogModel(ref, primary, catalog)
+	backups := policy.Backups()
+	if errors.Is(err, ErrModelName) {
+		// A model the first provider lacks runs on the first backup that has it, with the providers after it as its backups.
+		for i, backup := range backups {
+			id, found := CatalogModel(ref, backup, catalog)
+			if errors.Is(found, ErrModelName) {
+				continue
+			}
+			// An ambiguous name on a backup is reported, never skipped for a later provider.
+			route.Primary, err, backups = id, found, backups[i+1:]
+			break
+		}
+	}
 	if errors.Is(err, ErrModelName) && builtInDefault(ref) {
-		// A default the user never chose must not break a provider that lacks it; its closest model stands in.
+		// A default the user never chose must not break providers that lack it: when no provider serves the exact
+		// model, the first provider's closest model stands in.
 		if standIn, ok := EquivalentModel(ref, primary, catalog); ok {
 			route.Primary, err = standIn, nil
 		}
@@ -289,7 +303,7 @@ func ResolveModelReference(role, ref string, policy *ProviderPolicy, catalog []s
 		fam := Family(route.Primary)
 		standIns = slices.DeleteFunc(slices.Clone(catalog), func(id string) bool { return Family(id) != fam })
 	}
-	for _, backup := range policy.Backups() {
+	for _, backup := range backups {
 		id, err := CatalogModel(ref, backup, catalog)
 		if errors.Is(err, ErrModelName) {
 			if standIn, ok := EquivalentModel(route.Primary, backup, standIns); ok {
