@@ -131,6 +131,9 @@ type focus struct {
 	// Reach asks for the whole of the changed place the cited lines touch, however far it runs: what a stop that
 	// leaves the rest of the file to an earlier one still owes its reader.
 	Reach bool
+	// Extra is how many more lines to show above and below than a snippet shows by itself, for a reader who asks
+	// for more of the code around a finding.
+	Extra int
 }
 
 // codeSnippetFocus renders the lines of content, the text of file, around a finding, as codeAround describes. Every
@@ -152,7 +155,7 @@ func codeSnippetFocus(content, file string, fc focus, st codeStyle) string {
 	for n := range marked {
 		lo, hi = min(lo, n), max(hi, n)
 	}
-	first, last := max(1, lo-contextBefore), min(len(all), hi+contextAfter)
+	first, last := max(1, lo-contextBefore-fc.Extra), min(len(all), hi+contextAfter+fc.Extra)
 	// The window grows to the whole construct the finding sits in, a short function or the loop or branch within a long
 	// one, so the reader sees where it starts and ends instead of a fixed slice cut mid-way.
 	if from, to := enclosingSpan(all, lo, hi); from > 0 {

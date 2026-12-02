@@ -24,7 +24,9 @@ func (m *accordion) layout() layout {
 	var lay layout
 	add := func(text string) {
 		if text != "" {
-			lay.lines = append(lay.lines, strings.Split(strings.TrimRight(text, "\n"), "\n")...)
+			for _, l := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+				lay.lines = append(lay.lines, m.cut(l)) // never past the edge, where it would wrap and shift the rows
+			}
 			lay.lines = append(lay.lines, "")
 		}
 	}
@@ -46,6 +48,15 @@ func (m *accordion) layout() layout {
 		row := pointer + m.a.Dim + arrow + reset + " " + s.Title
 		if s.Summary != "" {
 			row += "  " + m.a.Dim + s.Summary + reset
+		}
+		if s.Link = safeLink(s.Link); s.Link != "" {
+			row = pointer + m.a.Dim + arrow + reset + " " + linkOpen + s.Link + linkEnd + s.Title + linkShut
+			if s.Summary != "" {
+				row += "  " + m.a.Dim + s.Summary + reset
+			}
+		}
+		if read := m.viewedOf(i); read > 0 {
+			row += "  " + m.a.Dim + fmt.Sprintf("✓ %d/%d read", read, len(s.Notes)) + reset
 		}
 		if n := m.sectionChanges(i); m.a.Edits && n > 0 {
 			row += "  " + m.a.Warn + "· " + countChanges(n) + reset // seen even while the section is closed
@@ -83,7 +94,7 @@ func (m *accordion) layout() layout {
 	}
 	if m.a.Edits {
 		if c := m.find(forms.ChangeAsk, "", ""); c >= 0 {
-			lay.lines = append(lay.lines, "", m.cut("  "+m.mark("/", "About the whole review: "+m.changes[c].Text, "asked")))
+			lay.lines = append(lay.lines, "", m.cut("  "+m.mark("A", "About the whole review: "+m.changes[c].Text, "asked")))
 		}
 	}
 	if m.a.Outro != "" {
@@ -104,7 +115,30 @@ func (m *accordion) noteLines(n forms.Note) []string {
 		// The sign says it as well, for terminals that draw no strikethrough.
 		return []string{m.a.Warn + "✗ " + reset + m.a.Dim + strike + first + reset + "  " + m.tag("deleted by you")}
 	}
-	lines := strings.Split(strings.TrimRight(n.Body, "\n"), "\n")
+	body := n.Body
+	for _, more := range n.More {
+		if more.Swap && m.swap[n.ID] == more.Key {
+			body = more.Body
+		}
+	}
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	// The note's place, where its text shows it, leads to the code.
+	if link := safeLink(n.Link); link != "" && n.Label != "" {
+		for k, l := range lines {
+			if with, ok := linked(l, n.Label, link); ok {
+				lines[k] = with
+				break
+			}
+		}
+	}
+	if m.viewed[n.ID] {
+		lines[0] += "  " + m.a.Dim + "✓ read" + reset
+	}
+	for _, more := range n.More {
+		if !more.Swap && m.under[n.ID][more.Key] {
+			lines = append(append(lines, ""), strings.Split(strings.TrimRight(more.Body, "\n"), "\n")...)
+		}
+	}
 	if c := m.find(forms.ChangeEdit, n.ID, ""); c >= 0 {
 		for k, l := range lines {
 			lines[k] = m.a.Dim + ansi.Strip(l) + reset
@@ -136,7 +170,15 @@ func (m *accordion) mark(sign, text, tag string) string {
 
 func (m *accordion) tag(text string) string { return m.a.Warn + reverse + " " + text + " " + reset }
 
-func (m *accordion) cut(s string) string { return ansi.Truncate(s, m.width, "…") }
+// cut keeps a line of the sections within their width. A link the cut runs through is closed, so it does not run on
+// into the lines after it.
+func (m *accordion) cut(s string) string {
+	out := ansi.Truncate(s, m.textWidth(), "…")
+	if i := strings.LastIndex(out, linkOpen); i >= 0 && !strings.HasPrefix(out[i:], linkShut) {
+		out += linkShut
+	}
+	return out
+}
 
 // follow scrolls so the cursor's row, or the note under it, is on screen and the view never scrolls past its end.
 func (m *accordion) follow() {
@@ -197,6 +239,8 @@ func (m *accordion) inputBox() []string {
 // inputPrompt is the words before the input while the user types.
 func (m *accordion) inputPrompt() string {
 	switch {
+	case m.pending.Kind == changeSearch:
+		return "/ Search: "
 	case m.pending.Kind == forms.ChangeEdit && m.multiline:
 		n, _ := m.noteByID(m.pending.Note)
 		return "✎ Rewrite " + cmpOr(n.Label, "this note") + ": "
@@ -209,7 +253,7 @@ func (m *accordion) inputPrompt() string {
 	case m.pending.Section != "":
 		return "? Ask about " + m.pending.Section + ": "
 	}
-	return "/ Ask about the whole review: "
+	return "A Ask about the whole review: "
 }
 
 func cmpOr(a, b string) string {
@@ -223,11 +267,11 @@ func cmpOr(a, b string) string {
 // user can do on the row under the cursor, the changes waiting to be sent, and p for the ways to finish, which take
 // the line's place until one is picked. A notice goes on a line of its own above it.
 func (m *accordion) footer(lay layout) []string {
-	if !m.a.Edits {
-		return []string{m.plainHelp(lay)}
-	}
 	if m.typing {
 		enter := "add"
+		if m.pending.Kind == changeSearch {
+			enter = "find"
+		}
 		if m.pending.Kind == forms.ChangeEdit || m.find(m.pending.Kind, m.pending.Note, m.pending.Section) >= 0 {
 			enter = "save"
 		}
@@ -240,11 +284,17 @@ func (m *accordion) footer(lay layout) []string {
 	if m.notice != "" {
 		lines = append(lines, m.a.Warn+m.notice+reset)
 	}
+	if m.help {
+		return append(lines, m.joinHelp(m.keyHelp("↑↓", "scroll"), m.keyHelp("any other key", "back to the review")))
+	}
+	if !m.a.Edits {
+		return append(lines, m.plainHelp(lay))
+	}
 	if m.picking {
 		return append(lines, m.pickLines()...)
 	}
-	var parts []string
-	// Sending is what the user marked changes for, so it leads.
+	// Where the search is comes first, then sending: what the user is in the middle of.
+	parts := []string{m.searchStatus(lay)}
 	if n := len(m.changes); n > 0 {
 		parts = append(parts, m.a.Accent+"s"+reset+" "+m.a.Warn+"send "+countChanges(n)+reset, m.keyHelp("u", "undo"))
 	}
@@ -261,8 +311,21 @@ func (m *accordion) footer(lay layout) []string {
 	case len(m.a.Items) > 0:
 		parts = append(parts, m.keyHelp("⏎", "open"), m.keyHelp("?", "ask"))
 	}
-	// A question about the whole review can be asked from any row.
-	parts = append(parts, m.keyHelp("/", "ask about all"))
+	// What else the finding offers is listed while the line has room for it; H lists it always.
+	var extra []string
+	if onNote && m.a.Explain != "" && !m.deleted(note.ID) {
+		extra = append(extra, m.keyHelp(forms.KeyExplain, "explain"))
+	}
+	if onNote {
+		for _, more := range note.More {
+			extra = append(extra, m.keyHelp(more.Key, more.Label))
+		}
+		if note.Path != "" || note.Link != "" {
+			extra = append(extra, m.keyHelp(forms.KeyOpen, "open"))
+		}
+	}
+	at := len(parts)
+	parts = append(parts, m.keyHelp("/", "search"))
 	for _, act := range m.a.Keys {
 		if act.Footer {
 			parts = append(parts, m.keyHelp(act.Key, act.Label))
@@ -271,7 +334,16 @@ func (m *accordion) footer(lay layout) []string {
 	if len(m.a.Keys) > 0 {
 		parts = append(parts, m.keyHelp("p", "post"))
 	}
-	parts = append(parts, m.keyHelp("y", "copy"), m.keyHelp("m", m.mouseHelp()), m.keyHelp("q", "quit"), m.scrollPosition(lay))
+	// Every other key is on the list H shows, so the line stays short enough to read.
+	if m.selecting {
+		parts = append(parts, m.keyHelp("m", m.mouseHelp()))
+	}
+	parts = append(parts, m.keyHelp("H", "keys"), m.keyHelp("q", "quit"), m.readStatus(), m.scrollPosition(lay))
+	for ; len(extra) > 0; extra = extra[:len(extra)-1] {
+		if with := m.joinHelp(slices.Concat(parts[:at], extra, parts[at:])...); ansi.StringWidth(with) <= m.width {
+			return append(lines, with)
+		}
+	}
 	return append(lines, m.joinHelp(parts...))
 }
 
@@ -320,9 +392,6 @@ func (m *accordion) scrollPosition(lay layout) string {
 // footerHeight is as many lines as the footer has, without laying the view out again: one, plus one for the input
 // while typing or for a notice; while picking, a title, a line per way to finish and one for esc.
 func (m *accordion) footerHeight() int {
-	if !m.a.Edits {
-		return 1
-	}
 	n := 1
 	switch {
 	case m.typing:
@@ -348,6 +417,12 @@ func (m *accordion) plainHelp(lay layout) string {
 	for _, act := range m.a.Keys {
 		keys = append(keys, act.Key+" "+act.Label)
 	}
-	keys = append(keys, "click or ⏎ open", "↑↓ move", "a all", "y copy", "m "+m.mouseHelp(), "q quit", "wheel or pgup/pgdn scroll")
+	if s := ansi.Strip(m.searchStatus(lay)); s != "" {
+		keys = append(keys, s)
+	}
+	keys = append(keys, "click or ⏎ open", "↑↓ move", "/ search", "H keys", "q quit")
+	if m.selecting {
+		keys = append(keys, "m "+m.mouseHelp())
+	}
 	return m.a.Dim + strings.Join(keys, " · ") + reset
 }

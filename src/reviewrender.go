@@ -301,6 +301,10 @@ func reviewCode(ctx context.Context, st codeStyle, text string) codeSource {
 type codeReader struct {
 	read func(file string) (string, bool)
 	path func(file string) string
+	// root is the checkout the files are read from, for a review of the working tree, and ref the git ref they are
+	// read at, for a PR whose head was fetched: where the rest of the repository can be searched. Both are empty for
+	// a PR read from GitHub.
+	root, ref string
 }
 
 // source shows the code around a focus with what the change under review added and removed there; nil without a
@@ -347,6 +351,7 @@ func reviewReader(ctx context.Context, text string) *codeReader {
 				return string(data), err == nil
 			},
 			path: func(file string) string { return diffPath(repo, file) },
+			root: repo,
 		}
 	case src.HeadRef != "":
 		read = func(ctx context.Context, file string) ([]byte, error) {
@@ -369,6 +374,7 @@ func reviewReader(ctx context.Context, text string) *codeReader {
 			return content, ok
 		},
 		path: func(file string) string { return diffPath("", file) },
+		ref:  src.HeadRef,
 	}
 }
 

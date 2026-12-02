@@ -70,10 +70,32 @@ type accordion struct {
 	picking bool
 	// selecting is set while the mouse is left to the terminal, so text can be selected and copied by dragging.
 	selecting bool
+
+	// query is what the user searched for, in lower case, and hit the line of the view the search is on (-1 before
+	// the first match).
+	query string
+	hit   int
+	// swap is, by note, the key of the More shown in place of its body; under, by note, the keys of those shown under it.
+	swap  map[string]string
+	under map[string]map[string]bool
+	// viewed is the notes the user marked as read.
+	viewed map[string]bool
+	// help is set while the list of keys is shown, from its line helpTop.
+	help    bool
+	helpTop int
+	// pane is whether the outline is wanted beside the text, and paneTop its first line on screen.
+	pane    bool
+	paneTop int
 }
 
 func newAccordion(a forms.Accordion) *accordion {
-	m := &accordion{a: a, open: make([]bool, len(a.Items)), width: startWidth, height: startHeight, sub: -1}
+	m := &accordion{
+		a: a, open: make([]bool, len(a.Items)), width: startWidth, height: startHeight, sub: -1, hit: -1,
+		swap: map[string]string{}, under: map[string]map[string]bool{}, viewed: map[string]bool{}, pane: a.Outline > 0,
+	}
+	for _, id := range a.Viewed {
+		m.viewed[id] = true
+	}
 	for i := range m.open {
 		m.open[i] = a.Open || a.Items[i].Open
 	}
@@ -88,6 +110,7 @@ func newAccordion(a forms.Accordion) *accordion {
 	}
 	if a.Edits {
 		m.selectFirstNote()
+		m.focus(a.Focus)
 	}
 	m.input = textinput.New()
 	m.input.Prompt = ""
@@ -121,6 +144,18 @@ func (m *accordion) selectFirstNote() {
 	}
 }
 
+// focus puts the cursor on the note id, opening its section; an id the view does not hold leaves it where it is.
+func (m *accordion) focus(id string) {
+	for i, s := range m.a.Items {
+		for j, n := range s.Notes {
+			if id != "" && n.ID == id {
+				m.open[i] = true
+				m.cursor, m.sub = i, j
+			}
+		}
+	}
+}
+
 func (*accordion) Init() tea.Cmd { return nil }
 
 func (m *accordion) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -130,6 +165,10 @@ func (m *accordion) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.input.Width = max(1, m.width-boxPadding)
 		m.area.SetWidth(max(1, m.width-boxPadding))
 		m.follow()
+	case openedMsg:
+		if msg.err != nil {
+			m.notice = "The editor did not open: " + msg.err.Error()
+		}
 	case tea.KeyMsg:
 		if m.typing {
 			return m, m.typeKey(msg)
@@ -156,7 +195,11 @@ func (m *accordion) mouse(msg tea.MouseMsg) {
 	case tea.MouseButtonWheelDown:
 		m.scroll(wheelLines)
 	case tea.MouseButtonLeft:
-		if msg.Y < 0 || msg.Y >= m.visible() {
+		if msg.Y < 0 || msg.Y >= m.visible() || m.help {
+			return
+		}
+		if pane := m.paneWidth(); pane > 0 && msg.X < pane+paneGap-1 {
+			m.clickPane(msg.Y)
 			return
 		}
 		lay := m.layout()
@@ -191,6 +234,10 @@ func (m *accordion) visible() int { return max(1, m.height-m.footerHeight()-1) }
 
 // scroll moves the view by n lines without moving the cursor, so reading down a long section never snaps back to it.
 func (m *accordion) scroll(n int) {
+	if m.help {
+		m.helpTop = max(0, min(m.helpTop+n, len(m.helpLines())-m.visible()))
+		return
+	}
 	lay := m.layout()
 	m.offset = max(0, min(m.offset+n, len(lay.lines)-m.visible()))
 }
@@ -212,6 +259,18 @@ func (m *accordion) key(k string) tea.Cmd {
 	// A notice lasts one key: pressing its key again goes ahead, anything else puts it away.
 	armed := m.armed
 	m.notice, m.armed = "", ""
+	// The list of keys scrolls with the arrows and closes on any other key.
+	if m.help {
+		switch k {
+		case "up", "k":
+			m.scroll(-1)
+		case "down", "j":
+			m.scroll(1)
+		default:
+			m.help = false
+		}
+		return nil
+	}
 	// While picking, s still sends (the notice offers it); esc, p or q go back; anything else is a way to finish or ignored.
 	if m.picking && k != forms.KeySend {
 		m.picking = k != "esc" && k != "p" && k != "q"
@@ -223,6 +282,11 @@ func (m *accordion) key(k string) tea.Cmd {
 		return cmd
 	}
 	m.picking = false
+	if !m.isAction(k) {
+		if done, cmd := m.navKey(k); done {
+			return cmd
+		}
+	}
 	if m.a.Edits {
 		if done, cmd := m.editKey(k); done {
 			return cmd
@@ -477,13 +541,26 @@ func (m *accordion) View() string {
 	lay := m.layout()
 	footer := m.footer(lay)
 	visible := max(1, m.height-len(footer)-1)
-	end := min(len(lay.lines), m.offset+visible)
-	shown := append([]string(nil), lay.lines[min(m.offset, end):end]...)
+	lines, top := lay.lines, m.offset
+	if m.help {
+		lines, top = m.helpLines(), m.helpTop
+	}
+	end := min(len(lines), top+visible)
+	shown := append([]string(nil), lines[min(top, end):end]...)
+	for i, l := range shown {
+		shown[i] = marked(l, m.query)
+		if m.help {
+			shown[i] = ansi.Truncate(l, m.width, "…")
+		}
+	}
 	for len(shown) < visible {
 		shown = append(shown, "")
 	}
+	if m.paneWidth() > 0 && !m.help {
+		shown = m.beside(shown)
+	}
 	for i, l := range footer {
-		footer[i] = m.cut(l)
+		footer[i] = ansi.Truncate(l, m.width, "…")
 	}
 	return strings.Join(shown, "\n") + "\n\n" + strings.Join(footer, "\n")
 }
@@ -500,7 +577,10 @@ func showAccordion(a forms.Accordion) (forms.Answers, error) {
 	if m.aborted {
 		return nil, huh.ErrUserAborted
 	}
-	answers := forms.Answers{forms.AccordionKey: {Value: m.pressed}}
+	answers := forms.Answers{forms.AccordionKey: {Value: m.pressed}, forms.ViewedKey: {Values: m.viewedIDs()}}
+	if note, ok := m.note(); ok {
+		answers[forms.FocusKey] = forms.Answer{Value: note.ID}
+	}
 	if m.pressed == forms.KeySend || len(m.changes) > 0 {
 		data, err := json.Marshal(m.changes)
 		if err != nil {

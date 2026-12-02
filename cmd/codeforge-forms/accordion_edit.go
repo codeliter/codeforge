@@ -48,7 +48,7 @@ func (m *accordion) editKey(k string) (done bool, cmd tea.Cmd) {
 			target.Section = ansi.Strip(m.a.Items[m.cursor].Title)
 		}
 		m.startTyping(target, m.askedText(target))
-	case "/":
+	case "A":
 		target := forms.Change{Kind: forms.ChangeAsk}
 		m.startTyping(target, m.askedText(target))
 	case "u":
@@ -64,7 +64,7 @@ func (m *accordion) editKey(k string) (done bool, cmd tea.Cmd) {
 		m.picking = true
 	case forms.KeySend:
 		if len(m.changes) == 0 {
-			m.notice = "Nothing to send yet: mark a change first with e, x, ? or /."
+			m.notice = "Nothing to send yet: mark a change first with e, x, ? or A."
 			break
 		}
 		m.pressed = forms.KeySend
@@ -122,6 +122,10 @@ func (m *accordion) typeKey(msg tea.KeyMsg) tea.Cmd {
 	case "enter":
 		m.typing = false
 		m.input.Blur()
+		if m.pending.Kind == changeSearch {
+			m.search(m.input.Value()) // it scrolls to the match itself, which may be far down a long note
+			return nil
+		}
 		m.commit(strings.TrimSpace(m.input.Value()))
 		m.follow()
 		return nil

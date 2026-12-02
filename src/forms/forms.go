@@ -172,6 +172,17 @@ type Accordion struct {
 	Edits bool `json:"edits,omitempty"`
 	// Warn is the escape for what needs attention, such as unsent changes.
 	Warn string `json:"warn,omitempty"`
+	// Root is the directory a Note's Path is under, so the view can open the file in the user's editor.
+	Root string `json:"root,omitempty"`
+	// Outline is the width of a pane beside the sections that lists every section and note on one line each, for a
+	// terminal wide enough to hold both; the texts are then laid out for what is left. Zero shows no pane.
+	Outline int `json:"outline,omitempty"`
+	// Focus is the ID of the note the cursor starts on, and Viewed the IDs of the notes already marked as read: what
+	// the view answered with FocusKey and ViewedKey the last time, so it opens again where the user left it.
+	Focus  string   `json:"focus,omitempty"`
+	Viewed []string `json:"viewed,omitempty"`
+	// Explain is the question KeyExplain asks about the note under the cursor and sends at once; empty offers no such key.
+	Explain string `json:"explain,omitempty"`
 }
 
 // Action is a key an Accordion offers, shown in its key help as "Key Label".
@@ -198,6 +209,8 @@ type Section struct {
 	// Notes are shown under Body while the section is open. In an Accordion with Edits each one can be picked, then
 	// rewritten, deleted or asked about.
 	Notes []Note `json:"notes,omitempty"`
+	// Link is where the section's title leads, as a URL the terminal can open (OSC 8).
+	Link string `json:"link,omitempty"`
 }
 
 // Note is one part of a section the user can act on, such as one finding of a review.
@@ -208,6 +221,25 @@ type Note struct {
 	Raw string `json:"raw,omitempty"`
 	// Label names the note in the key help and in a question about it, such as its place in the code.
 	Label string `json:"label,omitempty"`
+	// Path and Line are the file the note is about, under the Accordion's Root, and the line in it: KeyOpen opens it
+	// there in the user's editor. Link is the same place as a URL: the Label, where the Body shows it, leads there
+	// (OSC 8), and KeyOpen opens it when there is no Path.
+	Path string `json:"path,omitempty"`
+	Line int    `json:"line,omitempty"`
+	Link string `json:"link,omitempty"`
+	// Blocking marks a note the reader must not miss: the outline shows it apart and KeyBlocking jumps to the next one.
+	Blocking bool `json:"blocking,omitempty"`
+	// More is what else the note can show on a key, such as more of the code around it.
+	More []More `json:"more,omitempty"`
+}
+
+// More is a text a Note shows when its Key is pressed, and puts away when it is pressed again. With Swap it takes the
+// Body's place (the same finding with more code); without, it is shown under the Body (where the code is used).
+type More struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Body  string `json:"body"`
+	Swap  bool   `json:"swap,omitempty"`
 }
 
 // ChangeKind is what a Change does.
@@ -235,6 +267,17 @@ type Change struct {
 const (
 	AccordionKey = "key"
 	ChangesKey   = "changes"
+	// FocusKey holds the ID of the note the cursor was on when the view closed, and ViewedKey, in Values, the IDs of
+	// the notes the user marked as read.
+	FocusKey  = "focus"
+	ViewedKey = "viewed"
+)
+
+// The keys an Accordion handles itself and that its Actions must not take.
+const (
+	KeyOpen     = "o" // open the note's code in the editor, or its link
+	KeyExplain  = "E" // ask the Accordion's Explain question about the note and send it
+	KeyBlocking = "B" // jump to the next blocking note
 )
 
 // KeySend is the key that sends the marked changes in an Accordion with Edits.
@@ -243,29 +286,46 @@ const KeySend = "s"
 // Show runs an accordion and returns the Action key the user pressed to close it, or "" for q, with the Changes when
 // that key is KeySend.
 func Show(name string, a Accordion) (string, []Change, error) {
+	shown, err := ShowAll(name, a)
+	return shown.Key, shown.Changes, err
+}
+
+// Shown is what an accordion answered when it closed: the Action key pressed ("" for q), the Changes that go with
+// it, the note the cursor was on and the notes marked as read.
+type Shown struct {
+	Key     string
+	Changes []Change
+	Focus   string
+	Viewed  []string
+}
+
+// ShowAll is Show with everything the view answered.
+func ShowAll(name string, a Accordion) (Shown, error) {
 	if a.Edits || slices.ContainsFunc(a.Items, func(s Section) bool { return len(s.Notes) > 0 }) {
 		// An older helper knows no notes and no edits: it would show empty rows and no way to send. Say so instead.
 		if err := needProtocol(name, editsProtocol); err != nil {
-			return "", nil, err
+			return Shown{}, err
 		}
 	}
 	answers, err := Run(Form{Name: name, Accordion: &a})
 	if err != nil {
-		return "", nil, err
+		return Shown{}, err
 	}
-	var changes []Change
+	shown := Shown{Key: answers.String(AccordionKey), Focus: answers.String(FocusKey), Viewed: answers.Strings(ViewedKey)}
 	if raw := answers.String(ChangesKey); raw != "" {
-		if err := json.Unmarshal([]byte(raw), &changes); err != nil {
-			return "", nil, fmt.Errorf("%s: decoding the changes: %w", name, err)
+		if err := json.Unmarshal([]byte(raw), &shown.Changes); err != nil {
+			return Shown{}, fmt.Errorf("%s: decoding the changes: %w", name, err)
 		}
 	}
-	return answers.String(AccordionKey), changes, nil
+	return shown, nil
 }
 
 // Protocol is the version of what codeforge sends codeforge-forms: 2 added an Accordion's Notes, Edits and Changes,
-// 3 the Search field, 4 the rewrite of a note of several lines, 5 the Changes with any Action key, not only KeySend, 6 the grouped Search, 7 the Steps. The helper answers ProtocolFlag with its own, and one that cannot is 1.
+// 3 the Search field, 4 the rewrite of a note of several lines, 5 the Changes with any Action key, not only KeySend, 6 the grouped Search, 7 the Steps,
+// 8 an Accordion's search, jumps, outline, a Note's place, More and marks as read (an older helper shows the same
+// review without them). The helper answers ProtocolFlag with its own, and one that cannot is 1.
 const (
-	Protocol       = 7
+	Protocol       = 8
 	editsProtocol  = 5 // 4 rewrites a note of several lines; 5 answers the rewrites and deletions with any key
 	searchProtocol = 3
 	pickerProtocol = 6 // a Search with grouped options, or one that takes several
@@ -280,6 +340,18 @@ func needProtocol(name string, p int) error {
 	}
 	return nil
 }
+
+// InstalledProtocol is the Protocol of the installed helper, 0 when there is none.
+func InstalledProtocol() int {
+	bin, err := Helper()
+	if err != nil {
+		return 0
+	}
+	return protocolOf(bin)
+}
+
+// OutlineProtocol is the first Protocol whose helper shows an Accordion's Outline.
+const OutlineProtocol = 8
 
 // ProtocolFlag asks the helper for its Protocol.
 const ProtocolFlag = "--protocol"

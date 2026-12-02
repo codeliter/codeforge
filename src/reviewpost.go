@@ -204,7 +204,9 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 		// The walkthrough is written while the user reads the review, so w opens it at once.
 		walk := walkthroughStarter(ctx, argv, env)
 		defer walk.stop()
-		key, changes, shown := showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round)
+		// Where the user was and what they marked as read is kept from one opening of the view to the next.
+		seen := &reviewViewState{}
+		key, changes, shown := showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round, seen)
 		for key == forms.KeySend || key == keyWalk || key == keyPreview {
 			leads = withoutDeletedLeads(leads, changes) // a lead the user deleted stays deleted, round after round
 			if key == keyWalk || key == keyPreview {
@@ -222,7 +224,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 				} else {
 					showPreview(ctx, post, text, dropCoveredLeads(leads, text), decision)
 				}
-				key, changes, shown = showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round)
+				key, changes, shown = showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round, seen)
 				continue
 			}
 			if n := countQuestions(changes); n > 0 {
@@ -248,7 +250,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 				decision = review.DecisionRequestChanges
 			}
 			decision = withLeads(decision, leads, text)
-			key, changes, shown = showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round)
+			key, changes, shown = showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round, seen)
 		}
 		*chat = key == keyChat
 		chosen, picked := decisionKeys[key]
@@ -401,15 +403,24 @@ var (
 // the one pressed, "" for q or Ctrl+C. In the accordion the user can also mark changes on the findings and send them
 // (forms.KeySend): key is then KeySend and changes holds them. round shows what the last round of changes did. shown
 // reports whether the view ran, so the keys were offered.
-func showReview(ctx context.Context, text string, decision review.Decision, leads string, raw []byte, ask bool, threads []forms.Section, round reviewRound) (key string, changes []forms.Change, shown bool) {
+func showReview(ctx context.Context, text string, decision review.Decision, leads string, raw []byte, ask bool, threads []forms.Section, round reviewRound, seen *reviewViewState) (key string, changes []forms.Change, shown bool) {
 	st := codeStyleFor(ctx, os.Stdout)
-	code := reviewCode(ctx, st, text)
+	reader := reviewReader(ctx, text)
+	code := reader.source(ctx, st)
 	footer := runFooter(raw, st)
 	verdict := st.paint(st.pal.dim, "suggested: ") + st.paint(decisionColor(decision, st), decision.Label())
 	if accordionAvailable() {
-		a := reviewView(st, code, text, leads, decision, round, threads, ask)
+		// On a wide terminal an outline of the review stands beside it, and the review is laid out for what is left.
+		wide, pane := st, outlineWidth(st)
+		wide.width -= pane
+		a := reviewView(wide, reader.source(ctx, wide), text, leads, decision, round, threads, ask)
 		a.Outro = footer
+		a.Outline = max(0, pane-outlineGap)
+		enrichReview(ctx, &a, text, wide, reader, round.Marks)
+		seen.apply(&a, text)
+		lastShown = forms.Shown{}
 		key, changes, err := showAccordion("review", a)
+		seen.keep(lastShown, text)
 		if err == nil || errors.Is(err, forms.ErrAborted) {
 			if key != forms.KeySend {
 				fmt.Fprint(os.Stdout, accordionRecap(a, st))
@@ -500,7 +511,13 @@ func decisionColor(d review.Decision, st codeStyle) string {
 // showAccordion runs the accordion through the forms helper, and accordionAvailable says whether there is one; tests
 // replace both.
 var (
-	showAccordion      = forms.Show // name, accordion -> key pressed, changes sent with it
+	// name, accordion -> key pressed, changes sent with it; the rest of what the view answered is left in lastShown.
+	showAccordion = func(name string, a forms.Accordion) (string, []forms.Change, error) {
+		shown, err := forms.ShowAll(name, a)
+		lastShown = shown
+		return shown.Key, shown.Changes, err
+	}
+	lastShown          forms.Shown
 	accordionAvailable = func() bool { _, err := forms.Helper(); return err == nil }
 )
 

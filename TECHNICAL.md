@@ -89,6 +89,19 @@ file also shows every other place of that file the change touches, each with its
 80 lines; places another stop cites are left to that stop, and a line under the card counts what is left out. The same
 holds for a review's walkthrough; a finding's card shows its own place only.
 
+The review view (`cmd/codeforge-forms`, protocol 8) gets everything it shows from codeforge, already laid out, and
+only arranges it. For each finding `enrichReview` (`src/reviewnav.go`) adds its place (a `file://` link and a path to
+open for local work, the file at the PR's head commit on GitHub otherwise), the same finding with 25 more lines of code
+on each side, with every place the change touches in the file, and its "uses": whether the change wrote the cited
+line, where the enclosing declaration's name is written in the repository (`git grep -w -F`, the working tree or the
+PR's fetched head; a PR read from GitHub is not searched), and pkg.go.dev pages for the package symbols a Go finding
+names in backticks. Uses are matches by name, as on the map. Files are ordered by their strongest finding (blocking,
+then asking, then informing), a test file after code of the same rank; findings keep the review's order within a file.
+Marks as read and the cursor's place are kept while the view reopens after sending changes, a preview or the
+walkthrough, by each finding's place and text; a new review run starts without them. `E` sends a fixed question about
+the finding through the same turn as `?`. An older helper shows the same review without these, and `/` there still
+asks about the whole review (now `A`).
+
 The Map step is drawn when at least one stop uses another. It is read from the code, not asked of the model: a stop is
 the declaration it sits in, and it uses another stop when that declaration's name appears in it as a whole word. It is a
 match by name, so two declarations with the same name are not told apart. The map is a tree in the terminal; nothing is

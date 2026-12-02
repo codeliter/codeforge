@@ -93,6 +93,23 @@ decision. Enter or a click opens a file, `c` chats about it, `q` quits.
 | Follow up on your earlier review | `codeforge review 98`, or `--follow-up` to stop if there is none |
 | Review your branch and run its tests | `codeforge gate` |
 
+Files with blocking findings come first and tests last. In the view:
+
+| To | Press |
+| --- | --- |
+| Search the review | `/`, then `n` and `N` for the next match and the one before; `esc` clears it |
+| Go to the next finding, file or blocking finding | `]` `[`, `}` `{`, `B` |
+| Open the finding's code in `$EDITOR` at its line | `o` (its place is also a link your terminal can open) |
+| See more code, or everything the change did to the file | `+`, `d` |
+| See where the code is used, and the docs of what it names | `R` |
+| Have the reviewer explain a finding now | `E` |
+| Rewrite, delete or ask about a finding; ask about the whole review | `e`, `x`, `?`, `A`; `s` sends them |
+| Mark a finding as read, or a whole file on its row | `r` |
+| Show or hide the outline (terminals of 150 columns or more) | `t` |
+| List every key | `H` |
+
+When the places with findings use each other, a Map row above the files draws which uses which.
+
 On a PR you reviewed before, codeforge follows up: a verdict on each of your open threads, replies and resolves
 the settled ones (never a blocker on a promise), then reviews only the new commits. `--fresh` starts over.
 When the author explains why a non-blocking point is not a problem and the reason holds, the reviewer agrees in your
