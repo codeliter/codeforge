@@ -104,8 +104,8 @@ asks about the whole review (now `A`).
 
 The Map step is drawn when at least one stop uses another. It is read from the code, not asked of the model: a stop is
 the declaration it sits in, and it uses another stop when that declaration's name appears in it as a whole word. It is a
-match by name, so two declarations with the same name are not told apart. The map is a tree in the terminal; nothing is
-rendered as an image.
+match by name, so two declarations with the same name are not told apart. Like the review's Map below, it reads the
+calls from the Genome where it can be trusted and is drawn as a graph in the terminal; nothing is rendered as an image.
 
 The review's Map reads the calls from Empryo's Genome when the review is of the working tree: `.empryo/genome.db` is
 opened read-only, a finding is placed in the smallest function or type the index has around its line, and an edge is a

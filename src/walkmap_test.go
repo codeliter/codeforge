@@ -133,8 +133,9 @@ func TestWithMap_ComesAfterTheOverview(t *testing.T) {
 		}
 		return out
 	}
-	steps := withMap(walkthroughSteps(w, st, nil, false), stops, r, st)
+	steps := withMap(t.Context(), walkthroughSteps(w, st, nil, false), stops, r, st)
 	require.Equal(t, []string{"Overview", "Map", "1", "2"}, tabs(steps), "the whole before its parts; a stop's number still opens it")
-	require.Contains(t, steps.Items[1].Body, "└─▶ 2 retry")
-	require.Equal(t, []string{"Overview", "1", "2"}, tabs(withMap(walkthroughSteps(w, st, nil, false), stops, nil, st)), "no code to read, no map")
+	require.Contains(t, steps.Items[1].Body, "(2) retry")
+	require.Contains(t, steps.Items[1].Body, "●", "drawn as a graph")
+	require.Equal(t, []string{"Overview", "1", "2"}, tabs(withMap(t.Context(), walkthroughSteps(w, st, nil, false), stops, nil, st)), "no code to read, no map")
 }

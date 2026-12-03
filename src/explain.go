@@ -372,7 +372,7 @@ func runExplain(ctx context.Context, home, bin string, args []string, w io.Write
 	}
 	st := codeStyleFor(ctx, os.Stdout)
 	reader := reviewReader(ctx, walkthroughText(e.walkthrough))
-	_, err = showSteps("explain", withMap(explanationSteps(e, st, reader.source(ctx, st)), e.Stops, reader, st))
+	_, err = showSteps("explain", withMap(ctx, explanationSteps(e, st, reader.source(ctx, st)), e.Stops, reader, st))
 	switch {
 	case errors.Is(err, forms.ErrOldHelper):
 		fmt.Fprint(w, explanationText(e))

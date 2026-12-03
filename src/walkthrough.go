@@ -546,7 +546,7 @@ func showWalkthrough(ctx context.Context, job *walkJob) {
 		st := codeStyleFor(ctx, os.Stdout)
 		reader := reviewReader(ctx, walkthroughText(job.w))
 		code := reader.source(ctx, st)
-		key, err := showSteps("walkthrough", withMap(walkthroughSteps(job.w, st, code, job.whole != nil), job.w.Stops, reader, st))
+		key, err := showSteps("walkthrough", withMap(ctx, walkthroughSteps(job.w, st, code, job.whole != nil), job.w.Stops, reader, st))
 		if errors.Is(err, forms.ErrOldHelper) {
 			a := walkthroughView(job.w, st, code)
 			if job.whole != nil {

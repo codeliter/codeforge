@@ -418,14 +418,20 @@ func TestCodeSnippet_EveryPlaceTheChangeTouchesInTheFileIsShown(t *testing.T) {
 	require.Contains(t, part, "193 | +")
 	require.NotContains(t, part, "old()")
 	require.Contains(t, part, "a long change is cut short", "a part of a place left out is said, whatever else of it is shown")
-	// A change of any length is cut without reading it over and over.
-	vast := focus{Line: 50000, Reach: true, Added: map[int]bool{}}
-	for n := 1; n <= 100000; n++ {
-		vast.Added[n] = true
+	// A change of any length is cut without reading it over and over: ten times the lines take about ten times as long,
+	// not a hundred. Timed against itself rather than the clock, so a slow runner (-race on CI) does not fail it.
+	timed := func(lines int) time.Duration {
+		long := focus{Line: lines / 2, Reach: true, Added: map[int]bool{}}
+		for n := 1; n <= lines; n++ {
+			long.Added[n] = true
+		}
+		text := strings.Repeat("x()\n", lines)
+		began := time.Now()
+		require.Contains(t, codeSnippetFocus(text, "p.txt", long, st), "a long change is cut short")
+		return time.Since(began)
 	}
-	began := time.Now()
-	require.Contains(t, codeSnippetFocus(strings.Repeat("x()\n", 100000), "p.txt", vast, st), "a long change is cut short")
-	require.Less(t, time.Since(began), 5*time.Second)
+	small, large := timed(10000), timed(100000)
+	require.Less(t, large, 30*max(small, 20*time.Millisecond), "%v for 100000 lines against %v for 10000", large, small)
 	// A place whose rows do not all fit is shown as far as they do, whichever end it is cut at.
 	for name, line := range map[string]int{"cut at its end": 4, "cut at its start": 131} {
 		dense := focus{Line: line, Added: map[int]bool{line: true}, Removed: map[int][]string{}}

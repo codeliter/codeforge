@@ -1,6 +1,7 @@
 package src
 
 import (
+	"context"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -264,12 +265,14 @@ func walkMapText(stops []walkStop, nodes []mapNode, st codeStyle) string {
 }
 
 // withMap adds the map to a tour's steps, after the overview and what to know first: where the reader sees the whole
-// before its parts. A tour whose stops do not use each other gets none.
-func withMap(steps forms.Steps, stops []walkStop, r *codeReader, st codeStyle) forms.Steps {
+// before its parts. It is drawn as the review's Map is, a graph of calls from the Genome where it can be trusted. A
+// tour whose stops do not use each other gets none.
+func withMap(ctx context.Context, steps forms.Steps, stops []walkStop, r *codeReader, st codeStyle) forms.Steps {
 	if r == nil {
 		return steps
 	}
-	tree := walkMapText(stops, walkMap(stops, r.read), st)
+	nodes, fromGenome := reviewMapNodes(ctx, stops, r)
+	tree, _ := reviewMapGraph(stops, nodes, st)
 	if tree == "" {
 		return steps
 	}
@@ -278,10 +281,18 @@ func withMap(steps forms.Steps, stops []walkStop, r *codeReader, st codeStyle) f
 		at++
 	}
 	intro := strings.TrimRight(wrapSpans(st, max(0, st.width), "", "", span{
-		text: "How the changes connect. An arrow goes from code to the changed code it uses, by name. Type a stop's number to read it.",
+		text: mapIntro(fromGenome),
 		code: st.pal.dim,
 	}), "\n")
 	step := forms.Step{Tab: "Map", Body: intro + "\n\n" + tree}
 	steps.Items = append(steps.Items[:at:at], append([]forms.Step{step}, steps.Items[at:]...)...)
 	return steps
+}
+
+// mapIntro says how a tour's map was read.
+func mapIntro(fromGenome bool) string {
+	if fromGenome {
+		return "How the changes connect. An arrow goes from code to the changed code it calls, from the Genome's call graph. Type a stop's number to read it."
+	}
+	return "How the changes connect. An arrow goes from code to the changed code it uses, by name. Type a stop's number to read it."
 }
