@@ -37,7 +37,8 @@ The user answers for every line, so they walk through the change in their IDE be
 - Then ask with `ask_user`, in the same reply, and put the commit message(s) in the question: "Walk through it in your IDE; this stays open until you pick. Commit as: <message>. Commit and push?" with "Open the changes in my IDE" (value `open`), "Commit and push" (value `push`), "Commit only" (value `commit`) and "Not yet" (value `wait`). The question waits as long as the user needs, so the walk-through and the commit happen in one turn.
 - On `open`, run `codeforge open` with every changed file as `path:line` at its first change, as `codeforge-cli` says (asking which IDE the first time), then ask the same question again, without the `open` option.
 - On `push`, commit with exactly those messages and push, at once, without asking anything else. On `commit`, commit and do not push; ask again before pushing.
-- On `wait`, a skip, or when nobody can answer (a headless run), commit and push nothing. End the reply saying the changes are uncommitted, that `codeforge explain` walks them through the choices made, and that they should say "commit" or "push" when ready.
+- On `wait`, a skip, or when nobody can answer (a headless run), commit and push nothing. End the reply saying the changes are uncommitted, that `codeforge explain` walks them through the choices made, and that the question comes when they ask to commit.
+- The first reply of a session usually runs headless, before the TUI opens, and cannot ask. So a later "commit" or "push" is a request to be asked, not the answer: show the places to read again and ask the question above before committing anything, unless the user already picked from it for these changes.
 - Ask again before each later commit or push, unless the user said in this session to go ahead without asking.
 
 ## Commands that must wait

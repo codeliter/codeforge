@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/codeliter/codeforge/src/guard"
 )
@@ -15,6 +16,49 @@ const hookExitBlock = 2
 
 // noAskEnv is set on runs with no person at a terminal to approve a call; the hook then refuses what it would ask about.
 const noAskEnv = "CODEFORGE_NO_ASK"
+
+// modeEnv names the mode codeforge launched the session in, for the hook.
+const modeEnv = "CODEFORGE_MODE"
+
+// walkthroughModes are the modes whose agent commits and pushes only after the user walked through the change.
+var walkthroughModes = map[string]bool{modeChat: true, modeWork: true, modeTicket: true}
+
+// walkthroughAsk is how the agent must ask before committing, said whenever a commit or push is refused.
+const walkthroughAsk = "Show each changed file as path:line, then ask with ask_user, the commit message in the question, " +
+	`with the options "Open the changes in my IDE" (value open), "Commit and push" (value push), "Commit only" (value commit) ` +
+	`and "Not yet" (value wait). A "commit" or "push" the user typed in the chat is the request to ask, not the answer.`
+
+// decideCommit lets a git commit or push through only once the user picked it from a question since the last edit.
+func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Decision {
+	commit, push := guard.GitWrites(in)
+	if !commit && !push {
+		return guard.Decision{Allow: true}
+	}
+	if headless {
+		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed or pushed. " +
+			"Leave it uncommitted and say the question comes when the user asks to commit."}
+	}
+	transcript := in.Transcript
+	if transcript == "" {
+		// The terminal app sends no session with a tool call; the session is the one whose writer lock this hook's
+		// own Empryo holds.
+		if s, found := callingSession(ctx, in.Cwd); found {
+			transcript = filepath.Join(s.workspace, ".empryo", "sessions", s.id, "session.jsonl")
+		}
+	}
+	answers, ok := guard.WalkthroughAnswers(transcript)
+	if !ok {
+		return guard.Decision{Reason: "codeforge blocked this: the session's transcript cannot be read, so it cannot tell whether the user walked through the change. Ask them to commit it themselves."}
+	}
+	canCommit, canPush := guard.CommitAllowed(answers)
+	switch {
+	case push && !canPush:
+		return guard.Decision{Reason: "codeforge blocked this: the user has not chosen to push since your last edit. " + walkthroughAsk}
+	case commit && !canCommit:
+		return guard.Decision{Reason: "codeforge blocked this: the user has not walked through the change and chosen to commit since your last edit. " + walkthroughAsk}
+	}
+	return guard.Decision{Allow: true}
+}
 
 // hookOut is where a hook answer for Empryo goes: its standard output.
 var hookOut io.Writer = os.Stdout
@@ -26,7 +70,7 @@ var errAllowRemoved = errors.New("codeforge allow was removed: opening a PR, mer
 // keeps the review read-only (no writes, pushes, PR comments or merges) and stops the agent from changing
 // codeforge's settings or switching the guard off. Other sessions are not gated, except that the agent may not
 // decide what is learned or feed the observer (codeforge observe, codeforge learn accept and the like).
-func runHook(_ context.Context, _ string, stdin io.Reader, stderr io.Writer) int {
+func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) int {
 	review := os.Getenv("CODEFORGE_GUARD") == "review"
 
 	var in guard.Input
@@ -41,6 +85,9 @@ func runHook(_ context.Context, _ string, stdin io.Reader, stderr io.Writer) int
 	d := guard.DecideOutsideReview(in)
 	if review {
 		d = guard.Decide(in, true)
+	}
+	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
+		d = decideCommit(ctx, in, os.Getenv(noAskEnv) == "1")
 	}
 	if d.Allow {
 		return 0

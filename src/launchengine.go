@@ -114,7 +114,7 @@ func launchCommand(ctx context.Context, home, bin, mode string, args []string) (
 	// The human marker is decided here, never inherited: an agent cannot claim it by exporting it first.
 	nested := os.Getenv(launchMarker) == "1"
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, humanLaunchMarker+"=") })
-	env = append(env, "EMPRYO_HOOK_ENV=CODEFORGE_*", launchMarker+"=1", "CODEFORGE_RESUME_HINT=launcher")
+	env = append(env, "EMPRYO_HOOK_ENV=CODEFORGE_*", launchMarker+"=1", "CODEFORGE_RESUME_HINT=launcher", modeEnv+"="+mode)
 	if humanLaunch(interactive(), nested) {
 		env = append(env, humanLaunchMarker+"=1")
 	}

@@ -15,6 +15,8 @@ type Input struct {
 	Cwd   string          `json:"cwd"`
 	Args  json.RawMessage `json:"tool_input"`
 	Paths []string        `json:"tool_paths"`
+	// Transcript is the session's event log, where the user's answers to the agent's questions are.
+	Transcript string `json:"transcript_path"`
 }
 
 var editTools = []string{

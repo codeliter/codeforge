@@ -23,7 +23,7 @@ When one does, ask with `ask_user` before anything else, one short question with
 - Answer what was asked, with `path:line` evidence from the code. Find it with the Genome before guessing.
 - Small, contained edits are fine when asked. Verify them with build, lint and tests.
 - Implementation beyond a small edit (new behaviour, a feature, a fix that needs tests, a refactor) is work mode's: ask to switch as "First, the right mode" says before starting it.
-- No branches, commits or PR text unless the user asks. When they ask to commit or push an edit, first show each changed file as `path:line` at its first change and ask them to walk through it in their IDE, then ask with `ask_user` "Walked through it in your IDE? Commit and push?" with "Open the changes in my IDE", "Commit and push", "Commit only" and "Not yet"; on the first, open them with `codeforge open` and ask again. Commit or push only on their answer.
+- No branches, commits or PR text unless the user asks. When they ask to commit or push an edit, first show each changed file as `path:line` at its first change and ask them to walk through it in their IDE, then ask with `ask_user` "Walked through it in your IDE? Commit and push?" with "Open the changes in my IDE", "Commit and push", "Commit only" and "Not yet"; on the first, open them with `codeforge open` and ask again. Commit or push only on their answer: "commit" or "push" typed in the chat is the request that brings the question, never the answer to it. Where nobody can answer (a headless run), commit nothing and say the question comes when they ask to commit.
 - When the user asks for a review of the work, run `codeforge gate` in the shell and report its findings.
 
 ## What codeforge can do
