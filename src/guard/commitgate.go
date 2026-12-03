@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -105,56 +107,9 @@ const (
 // WalkthroughAnswers are the user's picks from ask_user questions since the agent's last edit in the transcript at
 // path: when the change was last touched, every earlier answer is about another change. ok is false when the
 // transcript cannot be read.
-func WalkthroughAnswers(path string) (answers []string, ok bool) {
-	f, err := os.Open(path) //nolint:gosec // the session's own transcript, named by Empryo
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close() //nolint:errcheck // read only
-	type record struct {
-		K      string          `json:"k"`
-		ID     string          `json:"toolCallId"` //nolint:tagliatelle // Empryo's transcript keys
-		Name   string          `json:"name"`
-		Args   json.RawMessage `json:"args"`
-		Output struct {
-			Value string `json:"value"`
-		} `json:"output"`
-	}
-	asks := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 64<<20) //nolint:mnd // a line holds a whole turn
-	for sc.Scan() {
-		var r record
-		if json.Unmarshal(sc.Bytes(), &r) != nil {
-			continue
-		}
-		switch r.K {
-		case "tool-start":
-			name := r.Name
-			if name == "run_tool" {
-				var nested struct {
-					Name string `json:"name"`
-				}
-				_ = json.Unmarshal(r.Args, &nested) //nolint:errcheck // an unreadable call names nothing
-				name = nested.Name
-			}
-			switch {
-			case name == "ask_user":
-				asks[r.ID] = true
-			case slices.Contains(editTools, name):
-				answers = nil // the change moved on: earlier answers were about what it was
-			case PostsReply(Input{Tool: r.Name, Args: r.Args}):
-				answers = append(answers, posted) // a "post" answer covers one reply, the one that went up
-			}
-		case "tool-end":
-			if asks[r.ID] {
-				if v, found := strings.CutPrefix(r.Output.Value, "User selected: "); found {
-					answers = append(answers, strings.TrimSpace(v))
-				}
-			}
-		}
-	}
-	return answers, sc.Err() == nil
+func WalkthroughAnswers(path string, current ...Input) (answers []string, ok bool) {
+	f, ok := ReadSessionFacts(path, current...)
+	return f.Answers, ok
 }
 
 // CommitAllowed reports whether the answers let the agent commit, and push.
@@ -170,3 +125,229 @@ func PRAllowed(answers []string) bool { return slices.Contains(answers, AnswerPR
 func PostAllowed(answers []string) bool {
 	return len(answers) > 0 && answers[len(answers)-1] == AnswerPost
 }
+
+// SessionFacts is what a session's transcript says about the agent's work so far. Only calls that finished count:
+// Empryo writes a call's start before the hook runs, so the call being decided, and any running beside it, are not
+// yet part of what happened.
+type SessionFacts struct {
+	// Answers are the picks since the agent's last edit, with a marker for each reply posted since.
+	Answers []string
+	Edited  bool // the agent has edited a file
+	// PlanAnswer is the latest pick from a plan question: go, correct or stop.
+	PlanAnswer string
+	// ExpertGranted is an "expert" pick since the last hand-off to the expert: each pick covers one.
+	ExpertGranted bool
+}
+
+// ReadSessionFacts reads the transcript at path; ok is false when it cannot be read. current is the call being
+// decided: its own start, when Empryo wrote it already, is no earlier work. Every other call still running counts as
+// done, so two calls side by side never share one answer.
+func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok bool) {
+	if path == "" {
+		return SessionFacts{}, false
+	}
+	f, err := os.Open(path) //nolint:gosec // the session's own transcript, named by Empryo
+	if err != nil {
+		return SessionFacts{}, false
+	}
+	defer f.Close() //nolint:errcheck // read only
+	started := map[string]Input{}
+	var order []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 64<<20) //nolint:mnd // a line holds a whole turn
+	for sc.Scan() {
+		var r struct {
+			K      string          `json:"k"`
+			ID     string          `json:"toolCallId"` //nolint:tagliatelle // Empryo's transcript keys
+			Name   string          `json:"name"`
+			Args   json.RawMessage `json:"args"`
+			Output struct {
+				Value string `json:"value"`
+			} `json:"output"`
+		}
+		if json.Unmarshal(sc.Bytes(), &r) != nil {
+			continue
+		}
+		switch r.K {
+		case "tool-start":
+			started[r.ID] = Input{Tool: r.Name, Args: r.Args}
+			order = append(order, r.ID)
+		case "tool-end":
+			in, found := started[r.ID]
+			if !found {
+				continue
+			}
+			delete(started, r.ID)
+			facts.took(in, r.Output.Value)
+		}
+	}
+	// Calls still running: the one being decided is skipped once, the others count as done.
+	skipped := len(current) == 0
+	for _, id := range order {
+		in, running := started[id]
+		if !running {
+			continue
+		}
+		if !skipped && in.Tool == current[0].Tool && sameJSON(in.Args, current[0].Args) {
+			skipped = true
+			continue
+		}
+		facts.took(in, "")
+	}
+	return facts, sc.Err() == nil
+}
+
+// sameJSON reports whether two JSON values are equal, whatever the order of their keys.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// askLabels are the option labels of an ask_user call, lower case.
+func askLabels(in Input) []string {
+	var a struct {
+		Options []struct {
+			Label string `json:"label"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(nestedArgs(in.Tool, in.Args), &a) //nolint:errcheck // a question without options has no labels
+	out := make([]string, len(a.Options))
+	for i, o := range a.Options {
+		out[i] = strings.ToLower(o.Label)
+	}
+	return out
+}
+
+// took records one call: an answer, or what an edit, a post or a hand-off used up. A call can do several at once.
+func (f *SessionFacts) took(in Input, output string) {
+	if nestedName(in.Tool, in.Args) == "ask_user" {
+		v, picked := strings.CutPrefix(output, "User selected: ")
+		if !picked {
+			return
+		}
+		v = strings.TrimSpace(v)
+		f.Answers = append(f.Answers, v)
+		// The plan and hand-off answers count only from their own questions, told by their options.
+		labels := askLabels(in)
+		switch {
+		case (v == "go" || v == "correct" || v == "stop") && slices.Contains(labels, "go ahead"):
+			f.PlanAnswer = v
+		case v == "expert" && slices.Contains(labels, "hand it over"):
+			f.ExpertGranted = true
+		}
+		return
+	}
+	if Edits(in) {
+		f.Edited = true
+		f.Answers = nil // the change moved on: earlier answers were about what it was
+	}
+	if PostsReply(in) {
+		f.Answers = append(f.Answers, posted) // a "post" answer covers one reply, the one that went up
+	}
+	if ExpertHandOffs(in) > 0 {
+		f.ExpertGranted = false
+	}
+}
+
+// nestedName is the tool a call runs: itself, or the one it names through run_tool.
+func nestedName(name string, args json.RawMessage) string {
+	if name != "run_tool" {
+		return name
+	}
+	var nested struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(args, &nested) //nolint:errcheck // an unreadable call names nothing
+	return nested.Name
+}
+
+// nestedArgs are the arguments of the tool a call runs, through run_tool or not.
+func nestedArgs(name string, args json.RawMessage) json.RawMessage {
+	if name != "run_tool" {
+		return args
+	}
+	var nested struct {
+		Args json.RawMessage `json:"args"`
+	}
+	_ = json.Unmarshal(args, &nested) //nolint:errcheck // an unreadable call has no arguments
+	return nested.Args
+}
+
+// scriptCode is the code of a code_script call, "" for any other tool.
+func scriptCode(in Input) string {
+	if nestedName(in.Tool, in.Args) != "code_script" {
+		return ""
+	}
+	var a struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(nestedArgs(in.Tool, in.Args), &a) //nolint:errcheck // an unreadable script has no code
+	return a.Code
+}
+
+// Edits reports whether a tool call edits a file: an edit tool, directly or through run_tool, or a script that could.
+// A script is not parsed: JavaScript reaches the same call in too many spellings (api?.edit, api['edit'], an alias, a
+// template). Any script that names edit, or an edit tool, counts as one; the cost of a wrong guess is a question.
+func Edits(in Input) bool {
+	if slices.Contains(editTools, nestedName(in.Tool, in.Args)) {
+		return true
+	}
+	code := scriptCode(in)
+	if code == "" {
+		return false
+	}
+	if scriptEdit.MatchString(code) {
+		return true
+	}
+	return slices.ContainsFunc(editTools, func(t string) bool { return strings.Contains(code, t) })
+}
+
+var scriptEdit = regexp.MustCompile(`\bedit\b`)
+
+// DispatchesExpert reports whether a tool call hands work to the codeforge-expert agent.
+func DispatchesExpert(in Input) bool { return ExpertHandOffs(in) > 0 }
+
+// ExpertHandOffs counts the hand-offs to codeforge-expert in a tool call: each agent, profile or subagent_type field
+// naming it, and a switch of the tab to it (profiles select), directly, through run_tool, or from a script. A task that
+// only mentions it hands nothing over.
+func ExpertHandOffs(in Input) int {
+	name := nestedName(in.Tool, in.Args)
+	if name == "code_script" {
+		return expertInScript(scriptCode(in))
+	}
+	var v any
+	if json.Unmarshal(nestedArgs(in.Tool, in.Args), &v) != nil {
+		return 0
+	}
+	n := countExpert(v)
+	if m, ok := v.(map[string]any); ok && name == "profiles" && m["action"] == "select" && m["name"] == "codeforge-expert" {
+		n++
+	}
+	return n
+}
+
+// countExpert counts agent, profile or subagent_type fields naming codeforge-expert anywhere in v.
+func countExpert(v any) int {
+	n := 0
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if s, ok := e.(string); ok && s == "codeforge-expert" && (k == "agent" || k == "profile" || k == "subagent_type") {
+				n++
+			}
+			n += countExpert(e)
+		}
+	case []any:
+		for _, e := range x {
+			n += countExpert(e)
+		}
+	}
+	return n
+}
+
+// expertInScript counts the hand-offs to codeforge-expert a script could make: every place it names the agent. A
+// script is not parsed (see Edits), so the name anywhere counts, a mention in text too; such a script asks first.
+func expertInScript(code string) int { return strings.Count(code, "codeforge-expert") }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -93,6 +94,8 @@ func ticketPlan(ctx context.Context, bin string, args []string, in io.Reader, w 
 			err = errNoPlan
 		}
 		fmt.Fprintf(w, "codeforge: no plan (%v); going ahead without one.\n", err)
+		// A plan that cannot be had never holds the work up: the hook does not ask for one either (decideAsked).
+		_ = os.Setenv(noPlanEnv, "1") //nolint:errcheck // without it the first edit waits for a plan
 		return args, nil
 	}
 	fmt.Fprintf(w, "\n%s\n\nEnter to go ahead, a correction and Enter to go ahead with it, or q to stop: ", plan)
@@ -101,6 +104,8 @@ func ticketPlan(ctx context.Context, bin string, args []string, in io.Reader, w 
 		// Input that ends without an answer (ctrl+d, a closed terminal) agrees to nothing.
 		return nil, errPlanStopped
 	}
+	// The hook trusts this, set by codeforge itself, never text in the task (decideAsked).
+	_ = os.Setenv(planAgreedEnv, "1") //nolint:errcheck // without it the first edit asks for the plan again
 	task += "\n\nThe plan agreed with the user before work began. Follow it:\n" + plan
 	if answer != "" {
 		task += "\n\nThe user's correction to that plan, which wins wherever the two differ:\n" + answer

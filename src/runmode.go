@@ -189,6 +189,10 @@ func launchMode(ctx context.Context, home, bin string, cfg config.Config, picked
 	}
 	// The flag is codeforge's own, never Empryo's.
 	rest, noPlan := takeFlag(rest, flagNoPlan)
+	if noPlan {
+		// The user skipped the plan: the hook does not ask for one before the first edit (decideAsked).
+		_ = os.Setenv(noPlanEnv, "1") //nolint:errcheck // without it the first edit waits for a plan the user declined
+	}
 	mode, args, err := modeArgs(ctx, bin, cfg, cmd, rest)
 	if err != nil {
 		return err

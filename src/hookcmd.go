@@ -17,6 +17,49 @@ const hookExitBlock = 2
 // noAskEnv is set on runs with no person at a terminal to approve a call; the hook then refuses what it would ask about.
 const noAskEnv = "CODEFORGE_NO_ASK"
 
+// noPlanEnv marks a ticket launch whose user skipped the plan (--no-plan).
+const noPlanEnv = "CODEFORGE_NO_PLAN"
+
+// planAgreedEnv marks a ticket launch whose plan the user agreed to before the TUI opened (see ticketPlan).
+const planAgreedEnv = "CODEFORGE_PLAN_AGREED"
+
+// decideAsked holds the agent to the questions that come before a costly or wide step: the hand-off before the
+// expert model takes work, one pick for each hand-off, and the plan before a ticket's first edit.
+func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decision {
+	allow := guard.Decision{Allow: true}
+	handOffs, edit := guard.ExpertHandOffs(in), guard.Edits(in)
+	expert := handOffs > 0
+	if !expert && !edit {
+		return allow
+	}
+	if expert && headless {
+		return guard.Decision{Reason: "codeforge blocked this: the expert model costs more, and nobody is at a terminal to agree to it. Do the work here."}
+	}
+	transcript := sessionTranscript(ctx, in)
+	facts, ok := guard.ReadSessionFacts(transcript, in)
+	if handOffs > 1 {
+		return guard.Decision{Reason: "codeforge blocked this: hand work to the expert model one task at a time; each needs the user's own Hand it over."}
+	}
+	if expert && (!ok || !facts.ExpertGranted) {
+		return guard.Decision{Reason: "codeforge blocked this: the expert model costs more, and the user has not chosen to hand this task over. " +
+			`Ask with ask_user, the task and why in the question, with "Hand it over" (value expert) and "Keep it here" (value here). Each pick covers one hand-off.`}
+	}
+	if !edit || headless || !ok {
+		return allow // nobody can be asked, or the commit check refuses what matters when the transcript cannot be read
+	}
+	mode := os.Getenv(modeEnv)
+	if ft, found := readFirstTurn(transcript); found && walkthroughModes[ft.activeAs] {
+		mode = ft.activeAs
+	}
+	agreed := os.Getenv(planAgreedEnv) == "1" || os.Getenv(noPlanEnv) == "1" || os.Getenv(respondEnv) == "1"
+	if mode == modeTicket && !facts.Edited && !agreed && facts.PlanAnswer != "go" {
+		return guard.Decision{Reason: "codeforge blocked this: in ticket mode the first edit waits for the user to agree to a plan. " +
+			`Show the plan (steps, files, risks, how to verify; a few lines for a small ticket), then ask with ask_user "Go ahead with this plan?" ` +
+			`with "Go ahead" (value go), "Correct it" (value correct) and "Stop" (value stop).`}
+	}
+	return allow
+}
+
 // respondEnv marks a session started by codeforge respond.
 const respondEnv = "CODEFORGE_RESPOND"
 
@@ -53,7 +96,7 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed, pushed or opened. " +
 			"Leave it as it is and say the question comes when the user asks."}
 	}
-	answers, ok := guard.WalkthroughAnswers(sessionTranscript(ctx, in))
+	answers, ok := guard.WalkthroughAnswers(sessionTranscript(ctx, in), in)
 	if !ok {
 		return guard.Decision{Reason: "codeforge blocked this: the session's transcript cannot be read, so it cannot tell whether the user walked through the change. Ask them to commit it themselves."}
 	}
@@ -114,6 +157,9 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	}
 	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] && os.Getenv(noAskEnv) != "1" {
 		d = decideModeSwitch(ctx, in)
+	}
+	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
+		d = decideAsked(ctx, in, os.Getenv(noAskEnv) == "1")
 	}
 	if d.Allow {
 		return 0

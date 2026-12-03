@@ -46,6 +46,111 @@ func TestGitWrites(t *testing.T) {
 	require.True(t, push, "and a shell run through run_tool")
 }
 
+func TestDispatchesExpertAndEdits(t *testing.T) {
+	call := func(tool string, args any) Input {
+		raw, err := json.Marshal(args)
+		require.NoError(t, err)
+		return Input{Tool: tool, Args: raw}
+	}
+	require.True(t, DispatchesExpert(call("dispatch", map[string]any{"tasks": []any{map[string]any{"agent": "codeforge-expert", "task": "x"}}})))
+	require.True(t, DispatchesExpert(call("run_tool", map[string]any{"name": "background_dispatch", "args": map[string]any{"agent": "codeforge-expert"}})))
+	require.True(t, DispatchesExpert(call("code_script", map[string]any{"code": "await api.tool('dispatch',{tasks:[{agent:'codeforge-expert',task:'x'}]})"})))
+	require.False(t, DispatchesExpert(call("dispatch", map[string]any{"agent": "codeforge-work", "task": "summarize codeforge-expert.md"})), "a task that only mentions it")
+	require.True(t, Edits(call("code_script", map[string]any{"code": "api.edit.create('a.go','x')"})))
+	require.True(t, Edits(call("run_tool", map[string]any{"name": "code_script", "args": map[string]any{"code": "await api.edit.symbol(p,n,t)"}})))
+	require.False(t, Edits(call("code_script", map[string]any{"code": "return api.read('a.go')"})))
+}
+
+func TestScriptsAskFirstWhateverTheSpelling(t *testing.T) {
+	script := func(code string) Input {
+		raw, err := json.Marshal(map[string]any{"code": code})
+		require.NoError(t, err)
+		return Input{Tool: "code_script", Args: raw}
+	}
+	for _, code := range []string{
+		"api . edit . create('a.go','x')", "api?.edit.create('a.go','x')", "api['edit'].create('a.go','x')",
+		"const e = api.edit; e.create('a','b')", "return `${api.edit.create('a.go','x')}`", "await api.tool('edit_file',{path:'a'})",
+	} {
+		require.True(t, Edits(script(code)), code)
+	}
+	require.False(t, Edits(script("return api.read('a.go')")))
+	for _, code := range []string{
+		"api.tool('dispatch',{agent:'codeforge-expert'})", "const a='codeforge-expert'; await api.tool('dispatch',{agent:a})",
+		"return `${api.tool('dispatch',{agent:'codeforge-expert'})}`", "api.tool('profiles',{action:'select',name:'codeforge-expert'})",
+	} {
+		require.Equal(t, 1, ExpertHandOffs(script(code)), code)
+	}
+	require.Equal(t, 2, ExpertHandOffs(script("api.tool('dispatch',{tasks:[{agent:'codeforge-expert'},{agent:'codeforge-expert'}]})")), "a fan-out counts each")
+	require.Equal(t, 0, ExpertHandOffs(script("api.tool('dispatch',{agent:'codeforge-work'})")))
+}
+
+func TestExpertHandOffs_ProfilesAndFanOut(t *testing.T) {
+	call := func(tool string, args any) Input {
+		raw, err := json.Marshal(args)
+		require.NoError(t, err)
+		return Input{Tool: tool, Args: raw}
+	}
+	require.Equal(t, 1, ExpertHandOffs(call("profiles", map[string]any{"action": "select", "name": "codeforge-expert"})))
+	require.Equal(t, 1, ExpertHandOffs(call("run_tool", map[string]any{"name": "profiles", "args": map[string]any{"action": "select", "name": "codeforge-expert"}})))
+	require.Equal(t, 0, ExpertHandOffs(call("profiles", map[string]any{"action": "get", "name": "codeforge-expert"})))
+	require.Equal(t, 2, ExpertHandOffs(call("dispatch", map[string]any{"tasks": []any{map[string]any{"agent": "codeforge-expert"}, map[string]any{"agent": "codeforge-expert"}}})))
+}
+
+func TestSessionFacts_ParallelCallsShareNoAnswer(t *testing.T) {
+	post := `{"k":"tool-start","toolCallId":"%s","name":"shell","args":{"command":"gh pr comment 7 -b x"}}` + "\n"
+	path := transcript(t, "ask:post")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	data = append(data, []byte(strings.ReplaceAll(post, "%s", "p1")+strings.ReplaceAll(post, "%s", "p2"))...)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	current := shellCall(t, "shell", "gh pr comment 7 -b x")
+	current.Args = json.RawMessage(`{"command":"gh pr comment 7 -b x"}`)
+	facts, ok := ReadSessionFacts(path, current)
+	require.True(t, ok)
+	require.False(t, PostAllowed(facts.Answers), "the other post running beside it used the answer up")
+
+	// A finished script that both edits and hands off uses up the grant.
+	both := `{"k":"tool-start","toolCallId":"s","name":"code_script","args":{"code":"api.edit.create('a','b'); await api.tool('dispatch',{agent:'codeforge-expert'})"}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"s","output":{"value":"ok"}}` + "\n"
+	path = transcript(t, "ask:expert")
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(data, []byte(both)...), 0o600))
+	facts, _ = ReadSessionFacts(path)
+	require.False(t, facts.ExpertGranted)
+	require.True(t, facts.Edited)
+}
+
+func TestSessionFacts_AnswersCountOnlyFromTheirQuestion(t *testing.T) {
+	q := func(id, labels, answer string) string {
+		return `{"k":"tool-start","toolCallId":"` + id + `","name":"ask_user","args":{"options":[` + labels + `]}}` + "\n" +
+			`{"k":"tool-end","toolCallId":"` + id + `","output":{"value":"User selected: ` + answer + `"}}` + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(q("a", `{"label":"Go","value":"go"},{"label":"Wait","value":"wait"}`, "go")+
+		q("b", `{"label":"Use the expert","value":"expert"}`, "expert")), 0o600))
+	facts, ok := ReadSessionFacts(path)
+	require.True(t, ok)
+	require.Empty(t, facts.PlanAnswer, "go from another question is no plan answer")
+	require.False(t, facts.ExpertGranted, "expert from another question grants nothing")
+
+	// The call being decided is found whatever the order of its keys.
+	edit := `{"k":"tool-start","toolCallId":"now","name":"edit_file","args":{"path":"a.go","oldString":"x"}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(edit), 0o600))
+	facts, _ = ReadSessionFacts(path, Input{Tool: "edit_file", Args: json.RawMessage(`{"oldString":"x","path":"a.go"}`)})
+	require.False(t, facts.Edited)
+}
+
+func TestSessionFacts_PlanAndExpert(t *testing.T) {
+	facts, ok := ReadSessionFacts(transcript(t, "ask:go", "ask:stop"))
+	require.True(t, ok)
+	require.Equal(t, "stop", facts.PlanAnswer, "the latest plan answer decides")
+	facts, _ = ReadSessionFacts(transcript(t, "ask:expert"))
+	require.True(t, facts.ExpertGranted)
+	_, ok = ReadSessionFacts("")
+	require.False(t, ok)
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,
@@ -86,15 +191,15 @@ func transcript(t *testing.T, events ...string) string {
 		id := "call" + string(rune('a'+i))
 		switch {
 		case e == "edit":
-			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"edit_file","args":{}}` + "\n")
+			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"edit_file","args":{}}` + "\n" + `{"k":"tool-end","toolCallId":"` + id + `","output":{"value":"ok"}}` + "\n")
 		case e == "ask-deferred:push":
 			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"run_tool","args":{"name":"ask_user","args":{}}}` + "\n")
 			b.WriteString(`{"k":"tool-end","toolCallId":"` + id + `","output":{"type":"text","value":"User selected: push"}}` + "\n")
 		case strings.HasPrefix(e, "ask:"):
-			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"ask_user","args":{}}` + "\n")
+			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"ask_user","args":{"options":[{"label":"Go ahead"},{"label":"Hand it over"}]}}` + "\n")
 			b.WriteString(`{"k":"tool-end","toolCallId":"` + id + `","output":{"type":"text","value":"User selected: ` + e[4:] + `"}}` + "\n")
 		case e == "posted":
-			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"shell","args":{"command":"gh pr comment 7 -b x"}}` + "\n")
+			b.WriteString(`{"k":"tool-start","toolCallId":"` + id + `","name":"shell","args":{"command":"gh pr comment 7 -b x"}}` + "\n" + `{"k":"tool-end","toolCallId":"` + id + `","output":{"value":"ok"}}` + "\n")
 		case e == "user:commit":
 			b.WriteString(`{"k":"user","ui":{"role":"user","content":"commit"}}` + "\n")
 		}
@@ -134,4 +239,14 @@ func TestCommitAllowed_OnlyAPickSinceTheLastEditCounts(t *testing.T) {
 	require.True(t, PostAllowed(answers))
 	_, ok = WalkthroughAnswers(filepath.Join(t.TempDir(), "missing.jsonl"))
 	require.False(t, ok)
+	// Empryo writes a call's start before the hook runs: the call being decided has not happened yet.
+	path := transcript(t, "ask:post")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	data = append(data, []byte(`{"k":"tool-start","toolCallId":"now","name":"shell","args":{"command":"gh pr comment 7 -b x"}}`+"\n")...)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	current := Input{Tool: "shell", Args: json.RawMessage(`{"command":"gh pr comment 7 -b x"}`)}
+	answers, ok = WalkthroughAnswers(path, current)
+	require.True(t, ok)
+	require.True(t, PostAllowed(answers), "the post being decided does not use up its own answer")
 }
