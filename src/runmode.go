@@ -129,6 +129,9 @@ func respondLaunch(ctx context.Context, home, bin string, cfg config.Config, arg
 	if cfg.Model != "" && !hasFlag(args, "--model") {
 		args = append([]string{"--model", cfg.Model}, args...)
 	}
+	// The first pass commits its fixes without a person to ask; codeforge's own view shows them before anything is
+	// pushed or posted, so the hook lets those commits through (decideCommit).
+	_ = os.Setenv(respondEnv, "1") //nolint:errcheck // without it the first pass cannot commit its fixes
 	// The first pass's answers are shown against this feedback before anything is pushed or posted.
 	return launch(review.WithRespond(ctx, fb), home, bin, modeTicket, args)
 }

@@ -17,6 +17,9 @@ const hookExitBlock = 2
 // noAskEnv is set on runs with no person at a terminal to approve a call; the hook then refuses what it would ask about.
 const noAskEnv = "CODEFORGE_NO_ASK"
 
+// respondEnv marks a session started by codeforge respond.
+const respondEnv = "CODEFORGE_RESPOND"
+
 // modeEnv names the mode codeforge launched the session in, for the hook.
 const modeEnv = "CODEFORGE_MODE"
 
@@ -28,15 +31,27 @@ const walkthroughAsk = "Show each changed file as path:line, then ask with ask_u
 	`with the options "Open the changes in my IDE" (value open), "Commit and push" (value push), "Commit only" (value commit) ` +
 	`and "Not yet" (value wait). A "commit" or "push" the user typed in the chat is the request to ask, not the answer.`
 
+// prAsk is how the agent must ask before opening a pull request.
+const prAsk = "Show the PR title and body, then ask with ask_user, the title in the question, with the options \"Open the draft PR\" (value pr), " +
+	"\"Edit it\" (value edit) and \"Not yet\" (value wait). A \"open it\" the user typed in the chat is the request to ask, not the answer."
+
+// postAsk is how the agent must ask before posting on a pull request.
+const postAsk = "Show the exact text and the thread it goes in, then ask with ask_user, the text in the question, with the options " +
+	"\"Post it\" (value post), \"Edit it\" (value edit) and \"Skip\" (value skip). Ask once for each reply."
+
 // decideCommit lets a git commit or push through only once the user picked it from a question since the last edit.
 func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Decision {
 	commit, push := guard.GitWrites(in)
-	if !commit && !push {
+	pr, post := guard.OpensPR(in), guard.PostsReply(in)
+	if !commit && !push && !pr && !post {
 		return guard.Decision{Allow: true}
 	}
+	if headless && os.Getenv(respondEnv) == "1" && !push && !pr && !post {
+		return guard.Decision{Allow: true} // respond's first pass: its fix commits are shown before anything leaves
+	}
 	if headless {
-		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed or pushed. " +
-			"Leave it uncommitted and say the question comes when the user asks to commit."}
+		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed, pushed or opened. " +
+			"Leave it as it is and say the question comes when the user asks."}
 	}
 	answers, ok := guard.WalkthroughAnswers(sessionTranscript(ctx, in))
 	if !ok {
@@ -44,6 +59,10 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 	}
 	canCommit, canPush := guard.CommitAllowed(answers)
 	switch {
+	case post && !guard.PostAllowed(answers):
+		return guard.Decision{Reason: "codeforge blocked this: the user has not chosen to post this reply. " + postAsk}
+	case pr && !guard.PRAllowed(answers):
+		return guard.Decision{Reason: "codeforge blocked this: the user has not chosen to open the pull request since your last edit. " + prAsk}
 	case push && !canPush:
 		return guard.Decision{Reason: "codeforge blocked this: the user has not chosen to push since your last edit. " + walkthroughAsk}
 	case commit && !canCommit:

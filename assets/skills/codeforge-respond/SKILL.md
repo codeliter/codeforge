@@ -37,6 +37,9 @@ Load `codeforge-persona-replies` and follow it (for an older persona, the replie
 ## 5. Hand the answers to codeforge
 Push nothing and post nothing. End the first pass with the verdicts, fix commits and draft replies in the json block the brief describes. Codeforge shows the user each thread with its code, your verdict and your reply, and pushes and posts only when they press `p`. Code in backticks exactly as written, so the view can mark it.
 
-Later in the chat, when the user asks you to change a reply or post one yourself, show the exact text first, then post it in its thread:
+## 6. Later in the chat
+- A thread you judged **Partly valid**, or one you are unsure of: before acting on it, ask with `ask_user`, the comment and your one-line evidence in the question: "Fix / Push back / Reply only" (values `fix`, `pushback`, `reply`). Act on the pick. Clear verdicts need no question.
+- Posting a reply: show the exact text and its thread, then ask with `ask_user`, the text in the question: "Post it / Edit it / Skip" (values `post`, `edit`, `skip`). On `post`, post it in its thread:
 `gh api repos/{owner}/{repo}/pulls/<PR>/comments/<comment id>/replies -f body='<reply>'`
-Never resolve threads yourself: the reviewer resolves them.
+On `edit`, ask what to change (no options), revise it and ask again. Ask once for each reply: codeforge refuses a post without a `post` answer since the last one went up.
+- Never resolve threads yourself: the reviewer resolves them.

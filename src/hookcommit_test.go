@@ -37,10 +37,18 @@ func TestHook_ACommitWaitsForTheWalkthrough(t *testing.T) {
 		{"commit only does not push", modeChat, "git push", logAnswered, false, true},
 		{"the first, headless turn never commits", modeWork, "git commit -m x", logAnswered, true, true},
 		{"other commands run", modeWork, "go test ./...", logEdited, false, false},
+		{"a PR waits for its own answer", modeTicket, "gh pr create --draft", logAnswered, false, true},
+		{"respond's first pass commits its fixes", "respond-first", "git commit -m fix", logEdited, true, false},
+		{"respond's first pass never pushes", "respond-first", "git push", logEdited, true, true},
 		{"respond mode is not gated", "respond", "git commit -m x", logEdited, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CODEFORGE_GUARD", "")
+			t.Setenv(respondEnv, "")
+			if tc.mode == "respond-first" {
+				tc.mode = modeTicket
+				t.Setenv(respondEnv, "1")
+			}
 			t.Setenv(modeEnv, tc.mode)
 			t.Setenv(noAskEnv, "")
 			if tc.headless {
