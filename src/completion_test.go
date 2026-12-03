@@ -93,7 +93,7 @@ func TestCompletion_EveryUserCommandIsCompleted(t *testing.T) {
 		listed = append(listed, c.cmd.name)
 	}
 	// Aliases, retired words and the hooks Empryo and git call are not offered.
-	hidden := []string{"start", "setup", "providers", "allow", "reinit", "hook", "pre-push", "gh-shim", "session-end", "observe"}
+	hidden := []string{"start", "setup", "providers", "allow", "reinit", "hook", "pre-push", "gh-shim", "session-end", "observe", "mode-hint"}
 	for _, cmd := range RegisteredCommands() {
 		if !slices.Contains(hidden, cmd) {
 			require.Contains(t, listed, cmd)

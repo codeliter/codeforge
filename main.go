@@ -36,6 +36,8 @@ func main() {
 			code = src.SessionEnd()
 		case "observe":
 			code = src.Observe(ctx)
+		case "mode-hint":
+			code = src.ModeHint(ctx)
 		default:
 			code = -1
 		}

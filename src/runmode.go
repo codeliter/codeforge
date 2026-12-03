@@ -168,6 +168,11 @@ func launchMode(ctx context.Context, home, bin string, cfg config.Config, picked
 		}
 	}
 	if !resumed {
+		cmd = checkMode(ctx, bin, cfg, cmd, rest)
+		if len(cfg.Judges) > 0 {
+			// The hook checks a first message typed in the TUI with the same judge (decideModeSwitch).
+			_ = os.Setenv(modeJudgeEnv, cfg.Judges[0]) //nolint:errcheck // without it the TUI's first message goes unchecked
+		}
 		acknowledgeTask(os.Stderr, cmd, rest)
 	}
 	// The review's clock starts here, after the setup above (repair, model catalog, enforcement, mode choice), so setup

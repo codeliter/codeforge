@@ -540,11 +540,14 @@ func TestInstallHooks_RegistersPromptObserver(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &doc))
 	rules := doc.Hooks[promptEvent]
-	require.Len(t, rules, 1)
+	require.Len(t, rules, 2, "the observer and the mode check")
 	require.Empty(t, rules[0].Matcher, "prompts have no tool to match")
 	require.Equal(t, true, rules[0].Hooks[0]["async"])
 	require.Equal(t, "'/usr/local/bin/codeforge' observe", rules[0].Hooks[0]["command"])
 	require.NotEqual(t, true, rules[0].Hooks[0]["failClosed"])
+	require.Equal(t, "'/usr/local/bin/codeforge' mode-hint", rules[1].Hooks[0]["command"])
+	require.NotEqual(t, true, rules[1].Hooks[0]["async"], "its note must reach the agent before it answers")
+	require.NotEqual(t, true, rules[1].Hooks[0]["failClosed"], "a check that fails never stops the message")
 }
 
 func TestHelp_ListsRuleCommands(t *testing.T) {

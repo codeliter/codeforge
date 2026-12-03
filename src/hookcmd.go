@@ -38,15 +38,7 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed or pushed. " +
 			"Leave it uncommitted and say the question comes when the user asks to commit."}
 	}
-	transcript := in.Transcript
-	if transcript == "" {
-		// The terminal app sends no session with a tool call; the session is the one whose writer lock this hook's
-		// own Empryo holds.
-		if s, found := callingSession(ctx, in.Cwd); found {
-			transcript = filepath.Join(s.workspace, ".empryo", "sessions", s.id, "session.jsonl")
-		}
-	}
-	answers, ok := guard.WalkthroughAnswers(transcript)
+	answers, ok := guard.WalkthroughAnswers(sessionTranscript(ctx, in))
 	if !ok {
 		return guard.Decision{Reason: "codeforge blocked this: the session's transcript cannot be read, so it cannot tell whether the user walked through the change. Ask them to commit it themselves."}
 	}
@@ -58,6 +50,18 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 		return guard.Decision{Reason: "codeforge blocked this: the user has not walked through the change and chosen to commit since your last edit. " + walkthroughAsk}
 	}
 	return guard.Decision{Allow: true}
+}
+
+// sessionTranscript is the event log of the session the tool call runs in. The terminal app sends no session with a
+// tool call; the session is then the one whose writer lock this hook's own Empryo holds.
+func sessionTranscript(ctx context.Context, in guard.Input) string {
+	if in.Transcript != "" {
+		return in.Transcript
+	}
+	if s, found := callingSession(ctx, in.Cwd); found {
+		return filepath.Join(s.workspace, ".empryo", "sessions", s.id, "session.jsonl")
+	}
+	return ""
 }
 
 // hookOut is where a hook answer for Empryo goes: its standard output.
@@ -88,6 +92,9 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	}
 	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
 		d = decideCommit(ctx, in, os.Getenv(noAskEnv) == "1")
+	}
+	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] && os.Getenv(noAskEnv) != "1" {
+		d = decideModeSwitch(ctx, in)
 	}
 	if d.Allow {
 		return 0

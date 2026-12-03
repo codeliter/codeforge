@@ -74,6 +74,12 @@ func installHooks(empryoDir, self string, legacyHooks ...string) error {
 		"timeout": observeTimeoutSec,
 		"async":   true,
 	}, legacyHooks...)
+	// The mode check: synchronous, since its note must reach the agent before it answers, and fail-open.
+	setOurs(hooks, promptEvent, modeHintCommand, nil, map[string]any{
+		"type":    "command",
+		"command": shellQuote(self) + " " + modeHintCommand,
+		"timeout": hookTimeoutSeconds,
+	}, legacyHooks...)
 	doc["hooks"] = hooks
 
 	out, err := json.MarshalIndent(doc, "", "  ")
