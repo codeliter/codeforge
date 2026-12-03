@@ -211,6 +211,17 @@ type Section struct {
 	Notes []Note `json:"notes,omitempty"`
 	// Link is where the section's title leads, as a URL the terminal can open (OSC 8).
 	Link string `json:"link,omitempty"`
+	// Targets are places in Body a click goes from to a note, such as a function drawn on a map of the code.
+	Targets []Target `json:"targets,omitempty"`
+}
+
+// Target is a place in a Section's Body that leads to a note: on line Line of the Body, counted from 0, the columns
+// From up to To, counted in cells from the Body's left edge. A click there puts the cursor on the note Note.
+type Target struct {
+	Line int    `json:"line"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+	Note string `json:"note"`
 }
 
 // Note is one part of a section the user can act on, such as one finding of a review.
@@ -323,9 +334,9 @@ func ShowAll(name string, a Accordion) (Shown, error) {
 // Protocol is the version of what codeforge sends codeforge-forms: 2 added an Accordion's Notes, Edits and Changes,
 // 3 the Search field, 4 the rewrite of a note of several lines, 5 the Changes with any Action key, not only KeySend, 6 the grouped Search, 7 the Steps,
 // 8 an Accordion's search, jumps, outline, a Note's place, More and marks as read (an older helper shows the same
-// review without them). The helper answers ProtocolFlag with its own, and one that cannot is 1.
+// review without them), 9 a Section's Targets (an older helper shows the same body, with nothing to click). The helper answers ProtocolFlag with its own, and one that cannot is 1.
 const (
-	Protocol       = 8
+	Protocol       = 9
 	editsProtocol  = 5 // 4 rewrites a note of several lines; 5 answers the rewrites and deletions with any key
 	searchProtocol = 3
 	pickerProtocol = 6 // a Search with grouped options, or one that takes several

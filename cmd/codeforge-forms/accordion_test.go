@@ -83,6 +83,32 @@ func TestAccordion_AClickOnARowOpensAndClosesIt(t *testing.T) {
 	require.True(t, m.open[0], "only the press counts, so one click toggles once")
 }
 
+func TestAccordion_AClickOnATargetGoesToItsNote(t *testing.T) {
+	m := newAccordion(forms.Accordion{Edits: true, Items: []forms.Section{
+		{Title: "Map", Open: true, Body: "   ●\n(2) helper", Targets: []forms.Target{
+			{Line: 0, From: 3, To: 4, Note: "f1"}, {Line: 1, From: 0, To: 10, Note: "f1"}, {Line: 1, From: 0, To: 3, Note: "gone"},
+		}},
+		{Title: "a.go", Notes: []forms.Note{{ID: "f0", Body: "- nitpick: a.go:1 x"}, {ID: "f1", Body: "- issue: a.go:9 y"}}},
+	}})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	m.cursor, m.sub, m.open[1] = 0, -1, false
+	// Rows: 0 Map, 1 the dot, 2 the name.
+	indent := len(bodyIndent)
+	clickAt(m, indent+2, 1)
+	require.Equal(t, 0, m.cursor, "beside the dot is nothing to click")
+	require.False(t, m.open[1])
+
+	clickAt(m, indent+3, 1)
+	require.Equal(t, 1, m.cursor, "the dot leads to its finding, opening its file")
+	require.Equal(t, 1, m.sub)
+	require.True(t, m.open[1])
+
+	m.cursor, m.sub = 0, -1
+	clickAt(m, indent+5, 2)
+	require.Equal(t, 1, m.cursor, "and so does the name, past a target whose note the view does not hold")
+	require.Equal(t, 1, m.sub)
+}
+
 func TestAccordion_TheWheelScrollsWithoutSnappingBack(t *testing.T) {
 	m := testAccordion()
 	m.key("a")

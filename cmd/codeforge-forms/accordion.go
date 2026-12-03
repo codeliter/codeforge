@@ -212,6 +212,9 @@ func (m *accordion) mouse(msg tea.MouseMsg) {
 				return
 			}
 		}
+		if m.clickTarget(lay, line, msg.X) {
+			return
+		}
 		if !m.a.Edits {
 			return
 		}
@@ -226,6 +229,43 @@ func (m *accordion) mouse(msg tea.MouseMsg) {
 		}
 	default:
 	}
+}
+
+// clickTarget follows a section's Target at line of the view and column x of the screen to its note, and reports
+// whether there was one.
+func (m *accordion) clickTarget(lay layout, line, x int) bool {
+	if pane := m.paneWidth(); pane > 0 {
+		x -= pane + paneGap
+	}
+	x -= len(bodyIndent)
+	for i, s := range m.a.Items {
+		if lay.bodies[i] < 0 || line < lay.bodies[i] {
+			continue
+		}
+		for _, t := range s.Targets {
+			if line-lay.bodies[i] == t.Line && x >= t.From && x < t.To && m.hasNote(t.Note) {
+				m.focus(t.Note)
+				if !m.a.Edits {
+					m.sub = -1 // without Edits the cursor stops on rows, not notes
+				}
+				m.follow()
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasNote reports whether the view holds the note id.
+func (m *accordion) hasNote(id string) bool {
+	for _, s := range m.a.Items {
+		for _, n := range s.Notes {
+			if n.ID == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // visible is how many lines of the view fit above the footer. It counts the footer's lines without laying the view

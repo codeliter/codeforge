@@ -108,7 +108,10 @@ Files with blocking findings come first and tests last. In the view:
 | Show or hide the outline (terminals of 150 columns or more) | `t` |
 | List every key | `H` |
 
-When the places with findings use each other, a Map row above the files draws which uses which.
+When the places with findings use each other, a Map row above the files draws them as a graph: each function a dot
+in its file's colour, each call an arrow, laid out so code that calls each other sits together. Click a function to go
+to its finding. Where Empryo has indexed the repository, the calls come from its Genome; otherwise from names in the
+code.
 
 On a PR you reviewed before, codeforge follows up: a verdict on each of your open threads, replies and resolves
 the settled ones (never a blocker on a promise), then reviews only the new commits. `--fresh` starts over.

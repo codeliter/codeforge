@@ -107,8 +107,17 @@ the declaration it sits in, and it uses another stop when that declaration's nam
 match by name, so two declarations with the same name are not told apart. The map is a tree in the terminal; nothing is
 rendered as an image.
 
+The review's Map reads the calls from Empryo's Genome when the review is of the working tree: `.empryo/genome.db` is
+opened read-only, a finding is placed in the smallest function or type the index has around its line, and an edge is a
+call the index resolved from one such declaration (or a function inside it) to another. A file missing from the index
+or changed since it was indexed (its mtime differs), a missing or unreadable database, or a PR's head falls back to the
+match by name. The Map is drawn as a graph: a force-directed layout, settled from a circle so the same graph is laid
+out the same way, edges in braille with an arrow at the callee, vertices coloured by file. It falls back to the tree
+under 48 columns or when the names do not fit in 44 rows. Each vertex's dot and name, and each entry on its own, is a
+Target of the Map section (forms protocol 9): a click there puts the cursor on its finding.
+
 Implementation: [explain.go](src/explain.go), [sessionscmd.go](src/sessionscmd.go), [walkmap.go](src/walkmap.go),
-[gatecode.go](src/gatecode.go).
+[gatecode.go](src/gatecode.go), [genomemap.go](src/genomemap.go), [mapgraph.go](src/mapgraph.go).
 
 ### Terminal forms
 

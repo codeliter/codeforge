@@ -18,6 +18,8 @@ type layout struct {
 	lines []string
 	rows  []int
 	notes [][]span
+	// bodies is the line each section's body starts on, -1 while the section is closed or has none.
+	bodies []int
 }
 
 func (m *accordion) layout() layout {
@@ -33,6 +35,7 @@ func (m *accordion) layout() layout {
 	add(m.a.Intro)
 	lay.rows = make([]int, len(m.a.Items))
 	lay.notes = make([][]span, len(m.a.Items))
+	lay.bodies = make([]int, len(m.a.Items))
 	for i, s := range m.a.Items {
 		lay.rows[i] = len(lay.lines)
 		pointer, arrow := "  ", "▸"
@@ -69,7 +72,9 @@ func (m *accordion) layout() layout {
 			continue
 		}
 		body := strings.TrimSpace(s.Body) != ""
+		lay.bodies[i] = -1
 		if body {
+			lay.bodies[i] = len(lay.lines)
 			for _, l := range strings.Split(strings.TrimRight(s.Body, "\n"), "\n") {
 				lay.lines = append(lay.lines, m.cut(bodyIndent+l))
 			}

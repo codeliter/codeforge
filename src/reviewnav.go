@@ -265,20 +265,37 @@ func enrichReview(ctx context.Context, a *forms.Accordion, text string, st codeS
 	}
 	// The map, above the files: which of the places with findings use which.
 	var stops []walkStop
+	var ids []string // the note of each stop
 	for _, i := range files {
 		for _, n := range a.Items[i].Notes {
 			if s, ok := spans[n.ID]; ok {
 				stops = append(stops, walkStop{Path: s.F.Path, Line: s.F.Line, End: s.F.End})
+				ids = append(ids, n.ID)
 			}
 		}
 	}
-	if tree := walkMapText(stops, walkMap(stops, r.read), body); tree != "" {
-		a.Items = slices.Insert(a.Items, files[0], forms.Section{
-			Title:   st.paint(st.pal.bold, "Map"),
-			Summary: "which code with findings uses which, by name; numbered as the findings below",
-			Body:    tree,
-		})
+	nodes, fromGenome := reviewMapNodes(ctx, stops, r)
+	summary := "which code with findings uses which, by name; numbered as the findings below"
+	if fromGenome {
+		summary = "which code with findings calls which, from the Genome's call graph; numbered as the findings below"
 	}
+	tree, places := reviewMapGraph(stops, nodes, body)
+	if tree == "" {
+		return
+	}
+	var targets []forms.Target
+	for _, p := range places {
+		targets = append(targets, forms.Target{Line: p.Line, From: p.From, To: p.To, Note: ids[p.Stop]})
+	}
+	if len(targets) > 0 {
+		summary += "; click one to go to its finding"
+	}
+	a.Items = slices.Insert(a.Items, files[0], forms.Section{
+		Title:   st.paint(st.pal.bold, "Map"),
+		Summary: summary,
+		Body:    tree,
+		Targets: targets,
+	})
 }
 
 // codeUse is one place a name is written.
