@@ -207,13 +207,19 @@ func evalCases(t *testing.T, cases []largeCase, gate bool) {
 		}
 		// The main reviewer is retried here; the jurors are not, because Jury already retries them.
 		main := func() Reviewer { return retrying{one(model, timedTier)} }
+		// CODEFORGE_EVAL_LIMIT (a Go duration) gives every run a longer clock than codeforge review's, to tell a slow
+		// reviewer from a weak one.
+		limit := AgentLimit
+		if d, err := time.ParseDuration(os.Getenv("CODEFORGE_EVAL_LIMIT")); err == nil && d > 0 {
+			limit = d
+		}
 		setups := []lsetup{
-			{"alone", timedTier, AgentLimit, func(ctx context.Context, brief string) (string, error) {
+			{"alone", timedTier, limit, func(ctx context.Context, brief string) (string, error) {
 				return main().Review(ctx, brief)
 			}},
 			// What codeforge review does with a jury: the reviewer starts at once and never waits; the jurors run beside it
 			// and their blocking findings are added unverified.
-			{"parallel", timedTier, AgentLimit, func(ctx context.Context, brief string) (string, error) {
+			{"parallel", timedTier, limit, func(ctx context.Context, brief string) (string, error) {
 				rs := make([]Reviewer, len(jurors))
 				for i, m := range jurors {
 					rs[i] = one(m, timedTier)
