@@ -117,6 +117,11 @@ func Run(ctx context.Context, args []string) error {
 		return runReviewAccept(ctx, args[1:], os.Stdout)
 	}
 
+	// open only starts an IDE, so it needs no repair, models or Empryo.
+	if first(args) == "open" {
+		return runOpen(ctx, home, args[1:], os.Stdout)
+	}
+
 	// doctor only reads state, so it runs before automatic repair, project, config and Empryo preparation.
 	if first(args) == "doctor" {
 		if len(args) > 1 {

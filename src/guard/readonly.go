@@ -53,6 +53,8 @@ func printsOnlyCodeforge(w []string) bool {
 		return true
 	case "doctor":
 		return len(args) == 1
+	case "open":
+		return len(args) == 2 && args[1] == "--list" // opening files starts an IDE and may remember it
 	case "gate":
 		return len(args) == 2 && args[1] == "accepted"
 	case "job":

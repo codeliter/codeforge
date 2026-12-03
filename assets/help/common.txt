@@ -24,6 +24,8 @@ Modes:
 Everyday:
   init [--yes]                       Set up Empryo, sign-in and checks; learn a local persona in this Git repo
   doctor                             Check setup, sign-in, models, persona and trust; shows what to do next
+  open PATH[:LINE]... [--ide ID]     Open files in your IDE at a line; --list shows the IDEs found, best fit first,
+                                     and --ide picks one and remembers it
   gate                               Review your branch: one reviewer for simple changes, the jury for
                                      complicated or high-risk ones. Voluntary; nothing waits for it.
                                      Stops after 3 failed runs on a branch until you accept or reset

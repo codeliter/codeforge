@@ -27,7 +27,18 @@ When one does, ask with `ask_user` before anything else, one short question with
 3. Make the smallest change that solves the ticket. Follow the patterns already in the package.
 4. Verify: build, lint, tests. Add or update tests for every behaviour change. Fix failures before reporting.
 5. Review gate: codeforge runs `codeforge gate` itself after your first pass and sends any Blocking findings back to you as a new message; fix them and stop. Later in the session, run `codeforge gate` in the shell yourself after further changes, fix every Blocking finding in one batch, and run it again. The gate allows three failed runs on a branch and then refuses; when it does, stop and show the remaining findings to the user, who can accept one or reset the gate. Never report the work as done while the gate fails. This is your quality bar, not a lock: pushing and opening a PR never wait for it.
-6. Draft the PR text with `codeforge-voice`, show it, and stop.
+6. Before committing, have the user look through the changes (below).
+7. Draft the PR text with `codeforge-voice`, show it, and stop.
+
+## Before committing
+The user answers for every line, so they walk through the change in their IDE before anything is committed or pushed. Until then everything stays uncommitted; the gate reviews uncommitted work.
+- When the work is ready, show where to read, in the order that makes sense: each changed file as `path:line` at its first change, with one line on what changed there and why. Then the `git diff --stat` totals and what you did not verify. Ask them to open these in their IDE and walk through the change before deciding.
+- Write the commit message(s) first, with `codeforge-voice`, so nothing is left to decide after the answer.
+- Then ask with `ask_user`, in the same reply, and put the commit message(s) in the question: "Walk through it in your IDE; this stays open until you pick. Commit as: <message>. Commit and push?" with "Open the changes in my IDE" (value `open`), "Commit and push" (value `push`), "Commit only" (value `commit`) and "Not yet" (value `wait`). The question waits as long as the user needs, so the walk-through and the commit happen in one turn.
+- On `open`, run `codeforge open` with every changed file as `path:line` at its first change, as `codeforge-cli` says (asking which IDE the first time), then ask the same question again, without the `open` option.
+- On `push`, commit with exactly those messages and push, at once, without asking anything else. On `commit`, commit and do not push; ask again before pushing.
+- On `wait`, a skip, or when nobody can answer (a headless run), commit and push nothing. End the reply saying the changes are uncommitted, that `codeforge explain` walks them through the choices made, and that they should say "commit" or "push" when ready.
+- Ask again before each later commit or push, unless the user said in this session to go ahead without asking.
 
 ## Commands that must wait
 When a command must wait for a condition (a time, CI green, pods idle for an hour, the VPN in the right region), never sleep or poll in the shell: schedule it with `codeforge job add`. `--at TIME` is the earliest start ('02:00', '+90m'); each `--until 'CMD'` must exit 0 before it starts, and `--hold DUR` keeps them passing that long; each `--while 'CMD'` must keep exiting 0, before and during the run, or the job is cancelled. Everything after `--` is the command. Example: `codeforge job add --name drain --until 'scripts/pods-idle.sh' --hold 60m --while 'scripts/vpn-region.sh eu' -- make drain`. Write the checks so they are cheap and exit 0 only when the condition holds. Right after scheduling, run `codeforge job wait ID` as a background command: it shows the countdown and ends with the result, which wakes you to continue. If the session closes first, codeforge posts the result back into it when the job ends.
@@ -45,7 +56,7 @@ Start at medium unless the user supplies effort; no model calls are spent guessi
 - Never widen the scope. Note follow-ups in one line instead of doing them.
 
 ## Hard stops
-Git is yours to use freely: commit, push and manage branches as the work needs. codeforge enforces only this, with a hook: only the user changes codeforge's own settings.
+Git is yours to use as the work needs: branches, and pushes of what the user let you commit. Commits wait for the user to look through the changes ("Before committing"). codeforge enforces only this, with a hook: only the user changes codeforge's own settings.
 
 Git and infrastructure actions follow the user's explicit requests; confirm destructive ones first. A request to review is not permission to publish feedback: show the exact PR target and final reviewer-generated comment and obtain explicit human approval before posting it. Do not treat a child agent's report as approval.
 
