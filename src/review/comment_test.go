@@ -95,6 +95,48 @@ func TestPostRequest_OnYourOwnPRTheDecisionBecomesAComment(t *testing.T) {
 	require.NoError(t, got.Fallback)
 }
 
+// staleRunner refuses Approve as GitHub does for a reason other than an own PR, and reports a head that moved on.
+type staleRunner struct{ calls [][]string }
+
+func (r *staleRunner) Run(_ context.Context, _ string, args ...string) ([]byte, error) {
+	r.calls = append(r.calls, args)
+	if strings.Contains(strings.Join(args, " "), "headRefOid") {
+		return []byte("76ad0ad887e6\n"), nil
+	}
+	for i, a := range args {
+		if a == "--input" && i+1 < len(args) {
+			data, err := os.ReadFile(args[i+1])
+			if err != nil {
+				return nil, fmt.Errorf("reading the request: %w", err)
+			}
+			if strings.Contains(string(data), `"event":"APPROVE"`) {
+				return nil, errors.New("gh: Unprocessable Entity (HTTP 422)")
+			}
+		}
+	}
+	return []byte(`{"html_url":"https://github.com/o/r/pull/7#pullrequestreview-2","id":2}`), nil
+}
+
+func TestPostRequest_ARefusedApproveIsNeverPostedAsSomethingElse(t *testing.T) {
+	for name, review := range map[string]string{"with no line comments": "Looks good.", "with line comments": inlineReview} {
+		t.Run(name, func(t *testing.T) {
+			var c PostRequest
+			c.Target("", "7")
+			c.SetDiff(inlineDiff)
+			c.SetHead("57a45189dd3e")
+			run := &staleRunner{}
+			got, err := c.Post(t.Context(), run, review, "", DecisionApprove)
+			require.ErrorIs(t, err, ErrDecisionRefused)
+			require.ErrorContains(t, err, "HTTP 422", "GitHub's own answer is said")
+			require.ErrorContains(t, err, "the pull request changed since this review (its head is now 76ad0ad, the review read 57a4518)")
+			require.Empty(t, got.URL)
+			for _, call := range run.calls {
+				require.NotContains(t, strings.Join(call, " "), "comment", "no Comment review and no plain comment goes up in its place")
+			}
+		})
+	}
+}
+
 func TestPostRequest_PostErrors(t *testing.T) {
 	var unset PostRequest
 	_, err := unset.Post(t.Context(), &recordingRunner{}, "x", "", "")

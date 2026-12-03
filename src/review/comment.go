@@ -370,7 +370,7 @@ func (c *PostRequest) Post(ctx context.Context, r Runner, review, leads string, 
 	if rerr == nil {
 		return withFiles(Posted{URL: url, ReviewID: id, Inline: len(inline), Decision: decision})
 	}
-	if decision != DecisionComment {
+	if decision != DecisionComment && ownPR(rerr) {
 		if curl, cid, err := postReview(ctx, r, repo, number, head, DecisionComment, body, inline); err == nil {
 			return withFiles(Posted{URL: curl, ReviewID: cid, Inline: len(inline), Decision: DecisionComment, Downgraded: rerr})
 		}
@@ -385,8 +385,34 @@ func (c *PostRequest) Post(ctx context.Context, r Runner, review, leads string, 
 			return posted, err
 		}
 	}
+	// A decision GitHub refuses for any other reason is the user's to make again: it never goes up as something else.
+	if decision != DecisionComment && !ownPR(rerr) {
+		return Posted{}, refusedDecision(ctx, r, repo, number, head, decision, rerr)
+	}
 	url, err = postComment(ctx, r, repo, number, whole)
 	return Posted{URL: url, Fallback: rerr}, err
+}
+
+// ownPR reports whether GitHub refused a decision because the pull request is the user's own, the one refusal that
+// lets a review go up as a Comment instead.
+func ownPR(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "your own pull request")
+}
+
+// ErrDecisionRefused is GitHub refusing the decision the user picked, for a reason other than the PR being their own:
+// nothing was posted.
+var ErrDecisionRefused = errors.New("GitHub refused the decision, so nothing was posted")
+
+// refusedDecision says why GitHub would not take decision: its own answer, and that the pull request changed since the
+// review when its head is no longer the commit the review was pinned to.
+func refusedDecision(ctx context.Context, r Runner, repo, number, head string, decision Decision, why error) error {
+	moved := ""
+	if head != "" {
+		if now, err := prHead(ctx, r, repo, number); err == nil && now != "" && now != head {
+			moved = "; the pull request changed since this review (its head is now " + short(now) + ", the review read " + short(head) + "), so review it again"
+		}
+	}
+	return fmt.Errorf("%w: GitHub would not take %s%s: %w", ErrDecisionRefused, decision.Label(), moved, why)
 }
 
 // postApart posts the review without its line comments, as decision or else as a Comment, then each comment on its
@@ -396,6 +422,9 @@ func postApart(ctx context.Context, r Runner, repo, number, head string, decisio
 	url, id, err := postReview(ctx, r, repo, number, head, decision, body, nil)
 	posted := Posted{Decision: decision}
 	if err != nil {
+		if decision != DecisionComment && !ownPR(err) {
+			return Posted{}, false, nil //nolint:nilerr // the decision itself is refused: the caller says so and posts nothing
+		}
 		var derr error
 		if url, id, derr = postReview(ctx, r, repo, number, head, DecisionComment, body, nil); derr != nil {
 			return Posted{}, false, nil //nolint:nilerr // not even a bare review went up: the caller posts one plain comment
