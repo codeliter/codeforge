@@ -65,6 +65,9 @@ Or run `codeforge` and pick a mode. **Not sure? Start with `work`.**
 
 The job runs in your terminal; when it finishes, a chat screen opens for follow-up questions.
 
+Picked the wrong one? In chat, work and ticket, when your message clearly fits another mode, the agent asks once whether
+to switch. Pick yes and the tab switches and carries on with your request in the same reply, with nothing to repeat.
+
 To be walked through a change the agent made, run `codeforge explain`. It explains a session, not your current branch:
 the work and ticket sessions started in this directory are listed, newest first, and the agent of the one you pick
 tours its change (where to read, its decisions, what it did not verify, questions to check you could defend it).
