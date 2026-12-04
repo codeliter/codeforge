@@ -533,6 +533,7 @@ func changedFiles(ctx context.Context, root string) ([]changedFile, error) {
 			if m := hunkStart.FindSubmatch(hunks); m != nil {
 				f.Line, _ = strconv.Atoi(string(m[1])) //nolint:errcheck // digits by the pattern
 			}
+			f.Line = max(f.Line, 1) // a file emptied by the change has no line to go to
 		}
 		out = append(out, f)
 	}
@@ -623,6 +624,9 @@ func openChanges(ctx context.Context, w io.Writer, use *foundIDE, root string, f
 		file := filepath.Join(root, rel)
 		if use.Kind == ideGoto && tabs < maxDiffTabs {
 			left, right := filepath.Join(before, rel), file
+			if _, err := os.Stat(left); err != nil {
+				left = os.DevNull // a new file was empty before
+			}
 			if f.Deleted {
 				right = os.DevNull // empty, as the file now is
 			}

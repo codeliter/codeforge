@@ -137,6 +137,7 @@ func TestOpen_ChangesOpensEachFileSideBySide(t *testing.T) {
 	require.Len(t, launched, 4)
 	require.Equal(t, []string{repo}, launched[0])
 	require.Equal(t, []string{"--diff", filepath.Join(before, "a.go"), filepath.Join(repo, "a.go")}, launched[1])
+	require.Equal(t, []string{"--diff", os.DevNull, filepath.Join(repo, "b.go")}, launched[2], "a new file was empty before")
 	require.Equal(t, []string{"--diff", filepath.Join(before, "gone.go"), os.DevNull}, launched[3])
 
 	// An IDE without a diff view gets each file at its first change; a deleted file has nowhere to open.
