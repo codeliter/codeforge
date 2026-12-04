@@ -154,3 +154,10 @@ func TestDecideModeSwitch_TheAgentAsksBeforeWorkingOnAFirstMessageForAnotherMode
 	require.True(t, decideModeSwitch(t.Context(), in).Allow)
 	require.Equal(t, before, calls)
 }
+
+func TestWalkthroughReminder_OffersOpenHereOnlyWithTheEditor(t *testing.T) {
+	require.Contains(t, walkthroughReminder(true), "\"Open here\" (value here")
+	require.Contains(t, walkthroughReminder(true), "codeforge open --changes --print")
+	require.NotContains(t, walkthroughReminder(false), "Open here")
+	require.Contains(t, walkthroughReminder(false), "\"Open the changes in my IDE\" (value open)")
+}

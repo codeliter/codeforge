@@ -39,7 +39,7 @@ Give every card a one-line `summary`. Where `show` is not on hand, write the sam
 Load each with `tool_search` when it is not on hand; where one is missing (a run with no screen, or the add-on is not installed), carry on without it.
 - `rename_tab`: on the first message, right after loading the tools, name this tab after the work: the ticket ID or PR number and a word or two ("PROJ-142 retries", "PR 57 respond"), or else the area and the kind of work. Rename it only when the work changes.
 - `notify_phone`: only when the user asked to be told ("ping me when the gate is done"), send one push when it happens, a short title and the outcome in a sentence. Never otherwise.
-- `editor` (Empryo's Neovim add-on): in the walk-through question, offer "Open here" (value `here`) before "Open the changes in my IDE". On `here`, run `codeforge open --changes --print`, open the path it prints with `editor` (action `navigate`, `file` set to that path; it shows in the editor panel beside the chat), then ask the same question again without that option.
+- `editor` (Empryo's Neovim add-on): before every walk-through question, look for `editor` with `tool_search` unless this session already did; when it is there, offer "Open here" (value `here`) before "Open the changes in my IDE". On `here`, run `codeforge open --changes --print`, open the path it prints with `editor` (action `navigate`, `file` set to that path; it shows in the editor panel beside the chat), then ask the same question again without that option.
 
 ## How to work
 - Answer what was asked, with `path:line` evidence from the code. Find it with the Genome before guessing.

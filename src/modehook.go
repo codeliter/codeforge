@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -268,11 +269,37 @@ func decideModeSwitch(ctx context.Context, in guard.Input) guard.Decision {
 // the walk-through question: a reply that ends in plain text calls no tool the guard could hold back.
 const postEditCommand = "post-edit"
 
-// walkthroughReminder is the note the agent gets after each edit.
-const walkthroughReminder = "<codeforge-walkthrough>You changed files. Before you end this reply, without waiting to be asked: show each changed file " +
-	"as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify, then ask " +
-	"with ask_user, the commit message in the question: \"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
-	"\"Commit only\" (value commit), \"Not yet\" (value wait).</codeforge-walkthrough>"
+// walkthroughReminder is the note the agent gets after each edit. Where Neovim is installed, Empryo's editor tool is
+// there to show the diff in, so the question offers it first.
+func walkthroughReminder(editor bool) string {
+	here := openHereOption(editor)
+	return "<codeforge-walkthrough>You changed files. Before you end this reply, without waiting to be asked: show each changed file " +
+		"as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify, then ask " +
+		"with ask_user, the commit message in the question: " + here + "\"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
+		"\"Commit only\" (value commit), \"Not yet\" (value wait).</codeforge-walkthrough>"
+}
+
+// openHereOption is the walk-through question's first option where Empryo's editor can show the diff, "" elsewhere.
+func openHereOption(editor bool) string {
+	if !editor {
+		return ""
+	}
+	return "\"Open here\" (value here; Neovim is installed, so look for the editor tool with tool_search before asking and offer this only when it is found; on here " +
+		"run codeforge open --changes --print and open the path it prints with editor, action navigate), "
+}
+
+// editorInstalled reports Neovim on this machine, on PATH or from Empryo's add-on: what Empryo's editor needs.
+var editorInstalled = func() bool {
+	if _, err := exec.LookPath("nvim"); err == nil {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(home, ".empryo", "bin", "nvim"))
+	return err == nil
+}
 
 // PostEdit is the post-edit hook. It always exits 0: a note that cannot be given never stops the agent.
 func PostEdit(_ context.Context) int {
@@ -284,7 +311,7 @@ func PostEdit(_ context.Context) int {
 		return 0
 	}
 	_ = json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": map[string]string{ //nolint:errcheck // a note that cannot be written is no note
-		"hookEventName": "PostToolUse", "additionalContext": walkthroughReminder,
+		"hookEventName": "PostToolUse", "additionalContext": walkthroughReminder(editorInstalled()),
 	}})
 	return 0
 }

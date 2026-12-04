@@ -94,7 +94,7 @@ func decideWalkthrough(ctx context.Context, in guard.Input, headless bool) guard
 	}
 	return guard.Decision{Reason: "codeforge blocked this: you changed files and have not asked the user to walk through them. Before ending the reply, " +
 		"show each changed file as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify. " +
-		"Then ask with ask_user, the commit message in the question, with \"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
+		"Then ask with ask_user, the commit message in the question, with " + openHereOption(editorInstalled()) + "\"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
 		"\"Commit only\" (value commit) and \"Not yet\" (value wait)."}
 }
 
