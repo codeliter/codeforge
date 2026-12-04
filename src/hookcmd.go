@@ -44,14 +44,18 @@ func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decis
 		return guard.Decision{Reason: "codeforge blocked this: the expert model costs more, and the user has not chosen to hand this task over. " +
 			`Ask with ask_user, the task and why in the question, with "Hand it over" (value expert) and "Keep it here" (value here). Each pick covers one hand-off.`}
 	}
-	if !edit || headless || !ok {
-		return allow // nobody can be asked, or the commit check refuses what matters when the transcript cannot be read
+	if !edit || headless {
+		return allow // nobody can be asked: the first reply runs where it cannot ask
 	}
 	mode := os.Getenv(modeEnv)
 	if ft, found := readFirstTurn(transcript); found && walkthroughModes[ft.activeAs] {
 		mode = ft.activeAs
 	}
 	agreed := os.Getenv(planAgreedEnv) == "1" || os.Getenv(noPlanEnv) == "1" || os.Getenv(respondEnv) == "1"
+	if mode == modeTicket && !agreed && !ok {
+		return guard.Decision{Reason: "codeforge blocked this: the session's transcript cannot be read, so codeforge cannot tell whether the user agreed to a plan. " +
+			"Ask the user to restart the ticket with --no-plan to work without one."}
+	}
 	if mode == modeTicket && !facts.Edited && !agreed && facts.PlanAnswer != "go" {
 		return guard.Decision{Reason: "codeforge blocked this: in ticket mode the first edit waits for the user to agree to a plan. " +
 			`Show the plan (steps, files, risks, how to verify; a few lines for a small ticket), then ask with ask_user "Go ahead with this plan?" ` +
@@ -85,11 +89,15 @@ const postAsk = "Show the exact text and the thread it goes in, then ask with as
 // decideCommit lets a git commit or push through only once the user picked it from a question since the last edit.
 func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Decision {
 	commit, push := guard.GitWrites(in)
-	pr, post := guard.OpensPR(in), guard.PostsReply(in)
+	pr, posts := guard.OpensPR(in), guard.Posts(in)
+	post := posts > 0
+	if posts > 1 {
+		return guard.Decision{Reason: "codeforge blocked this: post one reply at a time; each needs the user's own Post it from ask_user."}
+	}
 	if !commit && !push && !pr && !post {
 		return guard.Decision{Allow: true}
 	}
-	if headless && os.Getenv(respondEnv) == "1" && !push && !pr && !post {
+	if headless && os.Getenv(respondEnv) == "1" && !push && !pr && !post && guard.OnlyCommits(in) {
 		return guard.Decision{Allow: true} // respond's first pass: its fix commits are shown before anything leaves
 	}
 	if headless {

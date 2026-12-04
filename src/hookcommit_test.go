@@ -116,6 +116,8 @@ func TestHook_ACommitWaitsForTheWalkthrough(t *testing.T) {
 		{"a PR waits for its own answer", modeTicket, "gh pr create --draft", logAnswered, false, true},
 		{"respond's first pass commits its fixes", "respond-first", "git commit -m fix", logEdited, true, false},
 		{"respond's first pass never pushes", "respond-first", "git push", logEdited, true, true},
+		{"respond's first pass makes no merges", "respond-first", "git merge --no-edit side", logEdited, true, true},
+		{"one post answer posts one reply", modeWork, "gh pr comment 7 -b a && gh pr comment 8 -b b", logEdited + `{"k":"tool-start","toolCallId":"p","name":"ask_user","args":{}}` + "\n" + `{"k":"tool-end","toolCallId":"p","output":{"value":"User selected: post"}}` + "\n", false, true},
 		{"respond mode is not gated", "respond", "git commit -m x", logEdited, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -14,21 +14,29 @@ import (
 // "Commit and push" or "Commit only" from an ask_user question, after the agent's last edit. A "commit" typed in the
 // chat is a request to be asked, never the answer; the session's transcript says which questions were answered how.
 
-// GitWrites reports whether a tool call commits or pushes with git, through a shell, Empryo's git tool, or a shell
-// run through run_tool.
+// GitWrites reports whether a tool call commits or pushes with git, through a shell, Empryo's git tool, a shell run
+// through run_tool, or a script. gh stack submit pushes too.
 func GitWrites(in Input) (commit, push bool) {
 	for _, w := range shellCommands(in) {
-		if len(w) < 2 || w[0] != "git" {
-			continue
-		}
-		switch w[1] {
-		case "commit", "merge", "cherry-pick", "revert", "am":
+		switch {
+		case len(w) >= 2 && w[0] == "git" && slices.Contains([]string{"commit", "merge", "cherry-pick", "revert", "am", "rebase"}, w[1]):
 			commit = true
-		case "push":
+		case len(w) >= 2 && w[0] == "git" && w[1] == "push", len(w) >= 3 && w[0] == "gh" && w[1] == "stack" && w[2] == "submit":
 			push = true
 		}
 	}
 	return commit, push
+}
+
+// OnlyCommits reports whether every history-changing git command in a tool call is a plain git commit: what respond's
+// unattended first pass may run.
+func OnlyCommits(in Input) bool {
+	for _, w := range shellCommands(in) {
+		if len(w) >= 2 && w[0] == "git" && slices.Contains([]string{"merge", "cherry-pick", "revert", "am", "rebase", "push"}, w[1]) {
+			return false
+		}
+	}
+	return true
 }
 
 // OpensPR reports whether a tool call opens a pull request: gh pr create, or gh stack submit for a stack.
@@ -41,56 +49,166 @@ func OpensPR(in Input) bool {
 	return false
 }
 
-// PostsReply reports whether a tool call posts on a pull request: a reply in a review thread through gh api, or a PR
-// comment.
-func PostsReply(in Input) bool {
+// PostsReply reports whether a tool call posts on a pull request.
+func PostsReply(in Input) bool { return Posts(in) > 0 }
+
+// Posts counts the commands in a tool call that post on a pull request: a PR comment or review, a REST call that
+// sends a body to a comments, replies or reviews endpoint, or a GraphQL call that is a mutation or reads its query
+// from a file (which cannot be seen, so it counts).
+func Posts(in Input) int {
+	n := 0
 	for _, w := range shellCommands(in) {
 		switch {
 		case len(w) >= 3 && w[0] == "gh" && w[1] == "pr" && (w[2] == "comment" || w[2] == "review"):
-			return true
+			n++
 		case len(w) >= 3 && w[0] == "gh" && w[1] == "api" && w[2] == "graphql":
-			if slices.ContainsFunc(w, func(a string) bool { return strings.Contains(strings.ToLower(a), "mutation") }) {
-				return true // a reply or comment can be posted through any mutation
+			if slices.ContainsFunc(w, func(a string) bool { return strings.Contains(strings.ToLower(a), "mutation") }) || slices.ContainsFunc(w, isFileInput) {
+				n++
 			}
 		case len(w) >= 2 && w[0] == "gh" && w[1] == "api":
-			for _, a := range w[2:] {
-				if strings.Contains(a, "/replies") || strings.Contains(a, "/comments") && slices.ContainsFunc(w, isBodyFlag) {
-					return true
-				}
+			endpoint := slices.ContainsFunc(w[2:], func(a string) bool {
+				return strings.Contains(a, "/replies") || strings.Contains(a, "/comments") || strings.HasSuffix(strings.TrimRight(a, "/"), "/reviews")
+			})
+			if endpoint && (slices.ContainsFunc(w, isBodyFlag) || sendsWrite(w)) {
+				n++
 			}
+		}
+	}
+	return n
+}
+
+// isBodyFlag reports a gh api flag that sends a request body, in any of gh's spellings.
+func isBodyFlag(a string) bool {
+	for _, f := range []string{"--field", "--raw-field", "--input"} {
+		if a == f || strings.HasPrefix(a, f+"=") {
+			return true
+		}
+	}
+	return a == "-f" || a == "-F" || strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")
+}
+
+// isFileInput reports a gh api flag that reads the body or a field from a file, whose contents the hook cannot see.
+func isFileInput(a string) bool {
+	return a == "--input" || strings.HasPrefix(a, "--input=") || a == "-F" || strings.HasPrefix(a, "-F") || strings.HasPrefix(a, "--field")
+}
+
+// sendsWrite reports a gh api call whose method writes.
+func sendsWrite(w []string) bool {
+	for i, a := range w {
+		m := ""
+		switch {
+		case (a == "-X" || a == "--method") && i+1 < len(w):
+			m = w[i+1]
+		case strings.HasPrefix(a, "--method="):
+			m = strings.TrimPrefix(a, "--method=")
+		case strings.HasPrefix(a, "-X") && len(a) > 2:
+			m = a[2:]
+		}
+		if m != "" && !strings.EqualFold(m, "GET") {
+			return true
 		}
 	}
 	return false
 }
 
-func isBodyFlag(a string) bool {
-	return slices.Contains([]string{"-f", "-F", "--field", "--raw-field", "--input"}, a) || strings.HasPrefix(a, "-f") || strings.HasPrefix(a, "-F")
-}
-
-// shellCommands are the words of each command a tool call runs, through a shell, Empryo's git tool, or a shell run
-// through run_tool; none for any other tool.
-func shellCommands(in Input) [][]string {
+// WritesFiles reports whether a shell command writes files the way an edit does: a redirect into a file, a command
+// that exists to change files, a formatter told to write, or code an interpreter runs from the command line. Builds,
+// tests and linters are verification, not edits, even when they leave files behind; git and gh have their own checks.
+func WritesFiles(in Input) bool {
 	var args map[string]any
 	if json.Unmarshal(in.Args, &args) != nil {
-		return nil
+		return false
 	}
-	var command string
+	command := ""
 	switch {
 	case slices.Contains(shellTools, in.Tool):
 		command = str(args["command"])
-	case in.Tool == "Git" || in.Tool == "git":
-		command = gitCommand(args)
 	case in.Tool == "run_tool" && slices.Contains(shellTools, str(args["name"])):
 		if nested, ok := args["args"].(map[string]any); ok {
 			command = str(nested["command"])
 		}
 	default:
+		return false
+	}
+	for _, seg := range segments(strings.ReplaceAll(command, "\\\n", "")) {
+		tokens, redirect := shellTokens(seg)
+		if writesFile(tokens, redirect) {
+			return true
+		}
+		if w := commandWords(seg); len(w) > 0 && editsByCommand(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// fileCommands change files whatever their arguments.
+var fileCommands = set("rm", "mv", "cp", "tee", "touch", "mkdir", "rmdir", "truncate", "dd", "install", "ln", "patch", "unzip", "tar")
+
+// editsByCommand reports a command that writes files: one of fileCommands, an in-place sed or perl, a formatter told
+// to write, or an interpreter running code given on the command line.
+func editsByCommand(w []string) bool {
+	has := func(flags ...string) bool {
+		return slices.ContainsFunc(w[1:], func(a string) bool {
+			return slices.ContainsFunc(flags, func(f string) bool { return a == f || strings.HasPrefix(a, f) && strings.HasPrefix(f, "-i") })
+		})
+	}
+	switch name := w[0]; {
+	case fileCommands[name]:
+		return true
+	case name == "sed" || name == "perl":
+		return has("-i", "--in-place")
+	case name == "gofmt" || name == "goimports" || name == "gofumpt":
+		return has("-w")
+	case name == "prettier" || name == "eslint" || name == "ruff" || name == "black":
+		return has("--write", "--fix") || name == "black" || name == "ruff" && slices.Contains(w, "format")
+	case strings.HasPrefix(name, "python") || name == "node" || name == "ruby" || name == "deno" || name == "bun":
+		return has("-c", "-e", "--eval")
+	}
+	return false
+}
+
+// shellCommands are the words of each command a tool call runs, through a shell, Empryo's git tool, a shell run
+// through run_tool, or a script's literal api.run and api.tool calls; none for any other tool.
+func shellCommands(in Input) [][]string {
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
 		return nil
 	}
-	command = strings.ReplaceAll(command, "\\\n", "")
+	var commands []string
+	switch {
+	case slices.Contains(shellTools, in.Tool):
+		commands = []string{str(args["command"])}
+	case in.Tool == "Git" || in.Tool == "git":
+		commands = []string{gitCommand(args)}
+	case in.Tool == "run_tool" && slices.Contains(shellTools, str(args["name"])):
+		if nested, ok := args["args"].(map[string]any); ok {
+			commands = []string{str(nested["command"])}
+		}
+	case nestedName(in.Tool, in.Args) == "code_script":
+		commands = ScriptCommands(scriptCode(in))
+	default:
+		return nil
+	}
 	var out [][]string
-	for _, seg := range segments(command) {
-		out = append(out, commandWords(seg))
+	for _, command := range commands {
+		for _, seg := range segments(strings.ReplaceAll(command, "\\\n", "")) {
+			out = append(out, commandWords(seg))
+		}
+	}
+	return out
+}
+
+// ScriptCommands are the shell commands a script runs through literal api.run and api.tool calls. A script whose
+// commands cannot be read is refused by the guard outside review mode (checkScript), so the literal ones are all.
+func ScriptCommands(code string) []string {
+	plain := blankJS(code)
+	nocomments := stripComments(code)
+	var out []string
+	for _, c := range scriptCall.FindAllStringSubmatchIndex(plain, -1) {
+		if cmd, ok := scriptCommand(nocomments, plain[c[2]:c[3]], c[1]); ok && cmd != "" {
+			out = append(out, cmd)
+		}
 	}
 	return out
 }
@@ -245,7 +363,7 @@ func (f *SessionFacts) took(in Input, output string) {
 		f.Edited = true
 		f.Answers = nil // the change moved on: earlier answers were about what it was
 	}
-	if PostsReply(in) {
+	for range Posts(in) {
 		f.Answers = append(f.Answers, posted) // a "post" answer covers one reply, the one that went up
 	}
 	if ExpertHandOffs(in) > 0 {
@@ -289,11 +407,12 @@ func scriptCode(in Input) string {
 	return a.Code
 }
 
-// Edits reports whether a tool call edits a file: an edit tool, directly or through run_tool, or a script that could.
+// Edits reports whether a tool call edits a file: an edit tool, directly or through run_tool, a shell command that
+// writes files, or a script that could.
 // A script is not parsed: JavaScript reaches the same call in too many spellings (api?.edit, api['edit'], an alias, a
 // template). Any script that names edit, or an edit tool, counts as one; the cost of a wrong guess is a question.
 func Edits(in Input) bool {
-	if slices.Contains(editTools, nestedName(in.Tool, in.Args)) {
+	if slices.Contains(editTools, nestedName(in.Tool, in.Args)) || WritesFiles(in) {
 		return true
 	}
 	code := scriptCode(in)

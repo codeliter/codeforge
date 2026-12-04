@@ -159,6 +159,43 @@ func TestSessionFacts_PlanAndExpert(t *testing.T) {
 	require.False(t, ok)
 }
 
+func TestGate_BypassesFoundByTheReview(t *testing.T) {
+	sh := func(c string) Input { return shellCall(t, "shell", c) }
+	script := func(code string) Input {
+		raw, err := json.Marshal(map[string]any{"code": code})
+		require.NoError(t, err)
+		return Input{Tool: "code_script", Args: raw}
+	}
+	// Scripts run commands too.
+	require.True(t, OpensPR(script(`await api.run("gh pr create --draft")`)))
+	require.True(t, PostsReply(script(`await api.tool("shell", {command: "gh pr comment 7 -b x"})`)))
+	_, push := GitWrites(script(`await api.run("git push")`))
+	require.True(t, push)
+	// gh's other spellings and endpoints.
+	require.True(t, PostsReply(sh("gh api repos/o/r/issues/7/comments --field=body=x")))
+	require.True(t, PostsReply(sh("gh api repos/o/r/issues/7/comments --raw-field=body=x")))
+	require.True(t, PostsReply(sh("gh api repos/o/r/issues/7/comments --input=payload.json")))
+	require.True(t, PostsReply(sh("gh api graphql --input q.json")), "a query in a file may be a mutation")
+	require.True(t, PostsReply(sh("gh api repos/o/r/pulls/7/reviews -f event=COMMENT -f body=x")))
+	require.False(t, PostsReply(sh("gh api repos/o/r/pulls/7/comments/123/replies")), "a read")
+	require.True(t, PostsReply(sh("gh api -X POST repos/o/r/pulls/7/comments/123/replies")))
+	require.Equal(t, 2, Posts(sh("gh pr comment 7 -b one && gh pr comment 8 -b two")))
+	// gh stack submit pushes; respond's exemption covers plain commits only.
+	_, push = GitWrites(sh("gh stack submit"))
+	require.True(t, push)
+	require.True(t, OnlyCommits(sh("git add -A && git commit -m fix")))
+	for _, c := range []string{"git merge --no-edit side", "git cherry-pick abc", "git revert abc", "git am x.patch"} {
+		require.False(t, OnlyCommits(sh(c)), c)
+	}
+	// Shell writes are edits; verification is not.
+	for _, c := range []string{"printf x > a.go", "sed -i '' s/a/b/ a.go", `python3 -c "open('a.go','w').write('x')"`, "gofmt -w src", "rm a.go"} {
+		require.True(t, Edits(sh(c)), c)
+	}
+	for _, c := range []string{"go test ./...", "go vet ./src/", "gofmt -l src", "grep -n x a.go", "make test"} {
+		require.False(t, Edits(sh(c)), c)
+	}
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,
