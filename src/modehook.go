@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -288,17 +289,34 @@ func openHereOption(editor bool) string {
 		"run codeforge open --changes --print and open the path it prints with editor, action navigate), "
 }
 
-// editorInstalled reports Neovim on this machine, on PATH or from Empryo's add-on: what Empryo's editor needs.
+// editorInstalled reports whether Empryo's editor tool can be there: Neovim on this machine, on PATH or from Empryo's
+// add-on, and the tool not switched off in Empryo's global disabledTools.
 var editorInstalled = func() bool {
-	if _, err := exec.LookPath("nvim"); err == nil {
-		return true
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return false
 	}
+	if editorDisabled(filepath.Join(home, ".empryo", "config.json")) {
+		return false
+	}
+	if _, err := exec.LookPath("nvim"); err == nil {
+		return true
+	}
 	_, err = os.Stat(filepath.Join(home, ".empryo", "bin", "nvim"))
 	return err == nil
+}
+
+// editorDisabled reports an Empryo config that lists the editor tool in disabledTools. An unreadable config disables
+// nothing: the agent still looks for the tool before offering it.
+func editorDisabled(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var cfg struct {
+		DisabledTools []string `json:"disabledTools"` //nolint:tagliatelle // Empryo's own key
+	}
+	return json.Unmarshal(data, &cfg) == nil && slices.Contains(cfg.DisabledTools, "editor")
 }
 
 // PostEdit is the post-edit hook. It always exits 0: a note that cannot be given never stops the agent.

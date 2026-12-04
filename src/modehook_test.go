@@ -161,3 +161,16 @@ func TestWalkthroughReminder_OffersOpenHereOnlyWithTheEditor(t *testing.T) {
 	require.NotContains(t, walkthroughReminder(false), "Open here")
 	require.Contains(t, walkthroughReminder(false), "\"Open the changes in my IDE\" (value open)")
 }
+
+func TestEditorDisabled_ReadsEmpryosDisabledTools(t *testing.T) {
+	dir := t.TempDir()
+	write := func(s string) string {
+		p := filepath.Join(dir, "config.json")
+		require.NoError(t, os.WriteFile(p, []byte(s), 0o600))
+		return p
+	}
+	require.True(t, editorDisabled(write(`{"disabledTools": ["editor"]}`)))
+	require.False(t, editorDisabled(write(`{"disabledTools": []}`)))
+	require.False(t, editorDisabled(write(`not json`)))
+	require.False(t, editorDisabled(filepath.Join(dir, "missing.json")))
+}
