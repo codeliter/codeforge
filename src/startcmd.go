@@ -37,6 +37,7 @@ func startArgs(ctx context.Context, args []string) ([]string, error) {
 		if err := askWork(&w); err != nil {
 			return nil, err
 		}
+		w.details = readTicket(ctx, w.ticket) // the ticket may have been typed into the form
 	}
 	return append(rest, w.prompt()), nil
 }

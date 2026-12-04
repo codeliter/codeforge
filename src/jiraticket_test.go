@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -76,6 +77,12 @@ func TestDescriptionText_PlainAndLong(t *testing.T) {
 	issue.Fields.Description = []byte(`"` + strings.Repeat("x", maxTicketText) + `"`)
 	text := ticketText("ENG-9", issue)
 	require.Contains(t, text, "[cut: the ticket is longer; read the rest with acli jira workitem view ENG-9]")
+
+	issue.Fields.Description = []byte(`"` + strings.Repeat("é", maxTicketText) + `"`)
+	require.True(t, utf8.ValidString(ticketText("ENG-9", issue)), "never half a character")
+	require.Equal(t, "@Ana see https://x.test :tada:", descriptionText([]byte(`{"type":"doc","content":[{"type":"paragraph","content":[
+		{"type":"mention","attrs":{"text":"@Ana"}},{"type":"text","text":" see "},{"type":"inlineCard","attrs":{"url":"https://x.test"}},
+		{"type":"text","text":" "},{"type":"emoji","attrs":{"shortName":":tada:"}}]}]}`)))
 }
 
 func TestStartArgs_TheTicketIsTheTaskWhenNothingElseWasGiven(t *testing.T) {

@@ -9,13 +9,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // A Jira key: the project's key, a dash, the number (ENG-142). Anything else is no Jira ticket.
 var jiraKey = regexp.MustCompile(`^[A-Z][A-Z0-9_]+-[0-9]+$`)
 
 const (
-	// aclTimeout bounds each acli call: a ticket is context, never worth holding the launch for.
+	// acliTimeout bounds each acli call: a ticket is context, never worth holding the launch for.
 	acliTimeout = 15 * time.Second
 	// maxTicketText keeps a long ticket from crowding out the task.
 	maxTicketText = 12000
@@ -69,7 +70,7 @@ func fetchTicket(ctx context.Context, key string) (string, error) {
 		if errors.Is(err, errNoACLI) {
 			return "", err
 		}
-		return "", errACLISignedIn
+		return "", fmt.Errorf("%w (%w)", errACLISignedIn, err) // most likely signed out; the cause says if not
 	}
 	out, err := acliRun(ctx, "jira", "workitem", "view", key, "--json")
 	if err != nil {
@@ -107,7 +108,11 @@ func ticketText(key string, issue jiraIssue) string {
 	}
 	text := b.String()
 	if len(text) > maxTicketText {
-		text = text[:maxTicketText] + "\n[cut: the ticket is longer; read the rest with acli jira workitem view " + key + "]"
+		cut := maxTicketText
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut-- // never half a character
+		}
+		text = text[:cut] + "\n[cut: the ticket is longer; read the rest with acli jira workitem view " + key + "]"
 	}
 	return text
 }
@@ -125,13 +130,21 @@ func descriptionText(raw json.RawMessage) string {
 	}
 	var b strings.Builder
 	doc.write(&b)
-	return strings.TrimSpace(regexp.MustCompile(`\n{3,}`).ReplaceAllString(b.String(), "\n\n"))
+	return strings.TrimSpace(adfBlankRuns.ReplaceAllString(b.String(), "\n\n"))
 }
+
+var adfBlankRuns = regexp.MustCompile(`\n{3,}`)
 
 // adfNode is one node of an Atlassian Document Format tree.
 type adfNode struct {
-	Type    string    `json:"type"`
-	Text    string    `json:"text"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	// Attrs holds the text of a mention, an emoji, a link card or a status: they carry no text node.
+	Attrs struct {
+		Text      string `json:"text"`
+		ShortName string `json:"shortName"` //nolint:tagliatelle // Atlassian's own key
+		URL       string `json:"url"`
+	} `json:"attrs"`
 	Content []adfNode `json:"content"`
 }
 
@@ -142,6 +155,15 @@ func (n adfNode) write(b *strings.Builder) {
 		return
 	case "hardBreak":
 		b.WriteString("\n")
+		return
+	case "mention", "status":
+		b.WriteString(n.Attrs.Text)
+		return
+	case "emoji":
+		b.WriteString(n.Attrs.ShortName)
+		return
+	case "inlineCard", "blockCard":
+		b.WriteString(n.Attrs.URL)
 		return
 	case "listItem":
 		b.WriteString("- ")
