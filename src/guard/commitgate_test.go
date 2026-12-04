@@ -196,6 +196,21 @@ func TestGate_BypassesFoundByTheReview(t *testing.T) {
 	}
 }
 
+func TestSessionFacts_ARefusedOrFailedCallDidNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	log := `{"k":"tool-start","toolCallId":"e","name":"edit_file","args":{"path":"a.go"}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"e","output":{"type":"error-text","value":"[Hook blocked] codeforge blocked this: plan first"}}` + "\n" +
+		`{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"options":[{"label":"Hand it over"}]}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":"User selected: expert"}}` + "\n" +
+		`{"k":"tool-start","toolCallId":"d","name":"dispatch","args":{"agent":"codeforge-expert"}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"d","output":{"type":"error-text","value":"provider error"}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+	facts, ok := ReadSessionFacts(path)
+	require.True(t, ok)
+	require.False(t, facts.Edited, "a blocked edit is no first edit, so a retry still needs the plan")
+	require.True(t, facts.ExpertGranted, "a hand-off that failed used up nothing")
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,

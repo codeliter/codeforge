@@ -280,6 +280,7 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 			Name   string          `json:"name"`
 			Args   json.RawMessage `json:"args"`
 			Output struct {
+				Type  string `json:"type"`
 				Value string `json:"value"`
 			} `json:"output"`
 		}
@@ -296,6 +297,9 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 				continue
 			}
 			delete(started, r.ID)
+			if r.Output.Type == "error-text" {
+				continue // refused by a hook, or failed: it edited, posted and handed off nothing
+			}
 			facts.took(in, r.Output.Value)
 		}
 	}
