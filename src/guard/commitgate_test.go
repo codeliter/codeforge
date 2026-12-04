@@ -139,6 +139,14 @@ func TestSessionFacts_AnswersCountOnlyFromTheirQuestion(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(edit), 0o600))
 	facts, _ = ReadSessionFacts(path, Input{Tool: "edit_file", Args: json.RawMessage(`{"oldString":"x","path":"a.go"}`)})
 	require.False(t, facts.Edited)
+
+	// The hook names a dispatch Agent, the transcript dispatch: the call is still found by its arguments.
+	grant := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"options":[{"label":"Hand it over"}]}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"q","output":{"value":"User selected: expert"}}` + "\n" +
+		`{"k":"tool-start","toolCallId":"d","name":"dispatch","args":{"tasks":[{"agent":"codeforge-expert","task":"x"}]}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(grant), 0o600))
+	facts, _ = ReadSessionFacts(path, Input{Tool: "Agent", Args: json.RawMessage(`{"tasks":[{"task":"x","agent":"codeforge-expert"}]}`)})
+	require.True(t, facts.ExpertGranted)
 }
 
 func TestSessionFacts_PlanAndExpert(t *testing.T) {

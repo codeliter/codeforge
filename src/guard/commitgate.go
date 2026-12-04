@@ -188,7 +188,8 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 		if !running {
 			continue
 		}
-		if !skipped && in.Tool == current[0].Tool && sameJSON(in.Args, current[0].Args) {
+		// Matched by its arguments: the hook names some tools as Claude Code does (dispatch arrives as Agent).
+		if !skipped && sameJSON(nestedArgs(in.Tool, in.Args), nestedArgs(current[0].Tool, current[0].Args)) {
 			skipped = true
 			continue
 		}
