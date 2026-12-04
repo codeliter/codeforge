@@ -49,7 +49,8 @@ var completionTree = []struct {
 		{"--while", "A check that must keep passing"}, {"--hold", "How long the checks must pass"}, {"--every", "How often to check"},
 		{"--expire", "When to give up waiting"}, {"--name", "A name for the job"},
 	}},
-	{word{"init", "Set up Empryo, sign-in and checks; learn a persona"}, []word{
+	{word{"setup", "One checklist: providers, models, Git, gh, IDE and persona"}, []word{{"--yes", "Run every step in order, without the checklist"}}},
+	{word{"init", "The setup checklist, then learn a persona"}, []word{
 		{"--yes", "Accept the defaults"}, {"--repo", "Learn this repository's persona"},
 		{"--persona", "Start from a described persona"}, {"--global", "Set the persona for every project"},
 	}},

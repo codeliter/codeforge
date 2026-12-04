@@ -37,7 +37,9 @@ cd your-project
 codeforge init
 ```
 
-Codeforge checks what it needs, helps you sign in, and offers to install Empryo if it is missing. It then learns how
+A checklist opens with every step and where it stands: Empryo, model providers (sign in to a subscription or paste an API key, hidden), the provider order and backups, the models for each job, Git, the GitHub CLI, the IDE changes open in, and your persona. Enter on **Set up everything left** runs the steps still to do one after another; any step can be changed later from `codeforge setup`, which shows the same checklist; its persona step goes on to `codeforge init`. With `--yes` or no terminal the steps run in order instead.
+
+Codeforge then learns how
 you work in this project and keeps it under `~/.codeforge/repos/`, outside the repository, so there is nothing to check in. Run `codeforge persona share` to put it in the repository as `.codeforge/persona.md` for your team; a shared persona wins over your own.
 
 No history yet? `codeforge init --persona` lets you start from **oss**, **pragmatic**, **regulated** or **startup**.

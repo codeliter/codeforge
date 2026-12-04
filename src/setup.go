@@ -30,7 +30,7 @@ var (
 )
 
 // Subscriptions Empryo can sign in to with a browser; API-key providers use `empryo --set-key`.
-var loginProviders = []string{"copilot", "claude", "codex", "grok", "google-gemini-cli", "kimi-code", "cursor", "openrouter"}
+var loginProviders = []string{"copilot", "claude", "codex", "grok", "google-gemini-cli", "google-antigravity", "kimi-code", "muse-code", "cursor", "devin", "openrouter", "llmgateway"}
 
 type check struct {
 	name string
@@ -41,6 +41,32 @@ type check struct {
 type setupOptions struct {
 	yes bool
 	out io.Writer
+}
+
+// setUpMachine shows the setup checklist at a terminal, for setup and a plain init; with --yes, flags or no terminal it
+// runs the steps in order instead. It reports whether the persona is to be set up next.
+func setUpMachine(ctx context.Context, home string, args []string, out io.Writer) (bool, error) {
+	if len(args) == 1 && interactive() {
+		persona, err := runSetupHub(ctx, hostSetupEnv(ctx, home, out))
+		if err != nil {
+			return false, err
+		}
+		if args[0] == "init" || persona {
+			// The persona needs Empryo and a model; init stops here with what is missing, as it always did.
+			return persona, runSetup(ctx, home, nil, out)
+		}
+		return false, runSetupReport(ctx, home, out)
+	}
+	return false, runSetup(ctx, home, args[1:], out)
+}
+
+// runSetupReport ends the checklist with the doctor's report: what is ready, and the one next step.
+func runSetupReport(ctx context.Context, home string, out io.Writer) error {
+	err := runDoctor(ctx, home, out)
+	if errors.Is(err, errDoctorFailed) {
+		return nil // the report says what to do; leaving the checklist is not an error
+	}
+	return err
 }
 
 // runSetup gets a new machine ready: Empryo installed and signed in, git, gh, the sandbox, models, and

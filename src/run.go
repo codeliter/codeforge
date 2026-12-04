@@ -168,11 +168,15 @@ func Run(ctx context.Context, args []string) error {
 	// Machine setup runs before anything that needs Empryo, because it installs and signs in to Empryo.
 	// init runs it first and then continues with the persona; setup stops after it.
 	if first(args) == "setup" || first(args) == "init" && !slices.Contains(args, "--repo") {
-		if err := runSetup(ctx, home, args[1:], os.Stdout); err != nil {
+		persona, err := setUpMachine(ctx, home, args, os.Stdout)
+		if err != nil {
 			return err
 		}
 		if args[0] == "setup" {
-			return nil
+			if !persona {
+				return nil
+			}
+			args = []string{"init"} // the persona step of the checklist is init's
 		}
 		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--yes" || a == "-y" })
 	}

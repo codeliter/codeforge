@@ -22,7 +22,9 @@ Modes:
                                      --ticket starts ticket, a question goes to chat
 
 Everyday:
-  init [--yes]                       Set up Empryo, sign-in and checks; learn a local persona in this Git repo
+  setup                              One checklist for everything: Empryo, model providers (sign in or API key),
+                                     provider order, models, Git, gh, your IDE and persona; Enter sets up what is left
+  init [--yes]                       The setup checklist, then learn a local persona in this Git repo
   doctor                             Check setup, sign-in, models, persona and trust; shows what to do next
   open --changes | PATH[:LINE]...    Open the whole uncommitted change as one diff, or files at a line, in your IDE;
                                      --list shows the IDEs found, best fit first,
