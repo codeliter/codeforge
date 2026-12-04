@@ -167,7 +167,7 @@ func modeArgs(ctx context.Context, bin string, cfg config.Config, cmd string, ar
 		return cmd, args, err
 	}
 
-	if args, err = startArgs(args); err != nil {
+	if args, err = startArgs(ctx, args); err != nil {
 		return modeTicket, nil, err
 	}
 	args, err = taskArgs(cfg, args)

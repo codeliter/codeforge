@@ -41,12 +41,12 @@ func TestWorkPrompt_NoTicket(t *testing.T) {
 }
 
 func TestStartArgs_NeedsDescriptionWhenNotInteractive(t *testing.T) {
-	_, err := startArgs([]string{"--ticket", "ABC-1"})
+	_, err := startArgs(t.Context(), []string{"--ticket", "ABC-1"})
 	require.ErrorIs(t, err, errStartUsage)
 }
 
 func TestStartArgs_KeepsFlagsAndBuildsThePrompt(t *testing.T) {
-	args, err := startArgs([]string{"--ticket", "ABC-1", "--model", "a/b", "fix", "the", "race"})
+	args, err := startArgs(t.Context(), []string{"--ticket", "ABC-1", "--model", "a/b", "fix", "the", "race"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"--model", "a/b"}, args[:2])
 	require.Contains(t, args[2], "Ticket: ABC-1.")
