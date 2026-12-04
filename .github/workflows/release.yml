@@ -6,9 +6,41 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
+  # A release ships only a commit whose CI passed on every platform, and a tree with no scratch files in it.
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No scratch files are tracked
+        run: |
+          if git ls-files | grep -E '(^|/)zz_|\$\{|(^|/)a(\.go)?$'; then
+            echo "::error::scratch files are tracked; remove them before releasing"
+            exit 1
+          fi
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Waits up to 45 minutes for CI on the tagged commit: it starts with the push to main and may still be running.
+        # A cancelled run (a macOS runner that never came) fails too; re-run its failed jobs, then re-run this one.
+        run: |
+          for _ in $(seq 90); do
+            state=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --limit 1 \
+              --json status,conclusion -q '.[0] | "\(.status) \(.conclusion)"')
+            echo "CI on ${GITHUB_SHA::7}: ${state:-not started}"
+            case "$state" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::CI on this commit did not pass ($state)"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::CI on this commit did not finish within 45 minutes"
+          exit 1
+
   release:
+    needs: preflight
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
