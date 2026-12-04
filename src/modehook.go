@@ -263,3 +263,28 @@ func decideModeSwitch(ctx context.Context, in guard.Input) guard.Decision {
 		" mode?\" with \"Yes, switch to " + got + "\" (value yes) and \"No, stay in " + mode + "\" (value no). On yes, switch with profiles select codeforge-" +
 		got + " and carry on in that mode; on no, carry on here."}
 }
+
+// postEditCommand is the PostToolUse hook that reminds the agent, right after it changed files, to end its reply with
+// the walk-through question: a reply that ends in plain text calls no tool the guard could hold back.
+const postEditCommand = "post-edit"
+
+// walkthroughReminder is the note the agent gets after each edit.
+const walkthroughReminder = "<codeforge-walkthrough>You changed files. Before you end this reply, without waiting to be asked: show each changed file " +
+	"as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify, then ask " +
+	"with ask_user, the commit message in the question: \"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
+	"\"Commit only\" (value commit), \"Not yet\" (value wait).</codeforge-walkthrough>"
+
+// PostEdit is the post-edit hook. It always exits 0: a note that cannot be given never stops the agent.
+func PostEdit(_ context.Context) int {
+	if !walkthroughModes[os.Getenv(modeEnv)] || os.Getenv(noAskEnv) == "1" || os.Getenv(respondEnv) == "1" {
+		return 0
+	}
+	var in guard.Input
+	if json.NewDecoder(io.LimitReader(os.Stdin, maxSessionEndBytes)).Decode(&in) != nil || !guard.Edits(in) {
+		return 0
+	}
+	_ = json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": map[string]string{ //nolint:errcheck // a note that cannot be written is no note
+		"hookEventName": "PostToolUse", "additionalContext": walkthroughReminder,
+	}})
+	return 0
+}

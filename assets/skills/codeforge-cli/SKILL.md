@@ -20,7 +20,7 @@ description: Everything the codeforge CLI can do and which commands you may run 
 ## Only the user runs these
 They are the user's decisions, and the guard refuses most of them from you. Say which command to run and why; never look for another route.
 - Settings: `init`, `repair`, `reinit`, `trust`, `models set|apply|configure`, `provider set|configure|clear`.
-- Decisions on your work: `gate accept|unaccept|reset`, `review accept|unaccept`.
+- Decisions on your work: `gate accept|unaccept|reset`, `review accept|unaccept`. The one way you may run `gate accept` or `gate reset`: the user picked it from your `ask_user` question that showed the exact command ("This runs: codeforge gate accept PATH:LINE REASON", answer value `accept`; "This runs: codeforge gate reset", value `reset`). Run exactly that command, nothing else on the line.
 - Decisions on what is learned: `learn accept|dismiss|forget|revert`, any `learn` command with `--session`, and `codeforge observe`.
 - `gh` aliases and extensions other than `gh stack`; scripts and interpreter code that call `codeforge`.
 

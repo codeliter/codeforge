@@ -80,6 +80,12 @@ func installHooks(empryoDir, self string, legacyHooks ...string) error {
 		"command": shellQuote(self) + " " + modeHintCommand,
 		"timeout": hookTimeoutSeconds,
 	}, legacyHooks...)
+	// The walk-through reminder after each edit: synchronous, since its note must reach the agent before its next step.
+	setOurs(hooks, "PostToolUse", postEditCommand, nil, map[string]any{
+		"type":    "command",
+		"command": shellQuote(self) + " " + postEditCommand,
+		"timeout": hookTimeoutSeconds,
+	}, legacyHooks...)
 	doc["hooks"] = hooks
 
 	out, err := json.MarshalIndent(doc, "", "  ")

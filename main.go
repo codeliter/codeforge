@@ -38,6 +38,8 @@ func main() {
 			code = src.Observe(ctx)
 		case "mode-hint":
 			code = src.ModeHint(ctx)
+		case "post-edit":
+			code = src.PostEdit(ctx)
 		default:
 			code = -1
 		}

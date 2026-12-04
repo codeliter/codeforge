@@ -53,7 +53,7 @@ var commands = []string{"start", "respond", "explain", "init", "setup", "gate", 
 	"provider", "providers", "learn", "allow", "version", "help", "completion", "sessions", "persona", "job", "open"}
 
 // internalCommands are dispatched by main before Run: the hooks Empryo and git call, which read stdin.
-var internalCommands = []string{"hook", "pre-push", "gh-shim", "session-end", "observe", "mode-hint"}
+var internalCommands = []string{"hook", "pre-push", "gh-shim", "session-end", "observe", "mode-hint", "post-edit"}
 
 // RegisteredCommands lists every word the binary dispatches on: the modes, the commands, and the internal hook commands.
 // Each of them answers -h and --help with usage and changes nothing.

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/codeliter/codeforge/src/guard"
 )
@@ -27,6 +29,9 @@ const planAgreedEnv = "CODEFORGE_PLAN_AGREED"
 // expert model takes work, one pick for each hand-off, and the plan before a ticket's first edit.
 func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decision {
 	allow := guard.Decision{Allow: true}
+	if guard.EndsReply(in) {
+		return decideWalkthrough(ctx, in, headless)
+	}
 	handOffs, edit := guard.ExpertHandOffs(in), guard.Edits(in)
 	expert := handOffs > 0
 	if !expert && !edit {
@@ -62,6 +67,38 @@ func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decis
 			`with "Go ahead" (value go), "Correct it" (value correct) and "Stop" (value stop).`}
 	}
 	return allow
+}
+
+// decideWalkthrough holds the end of a reply that edited files until the agent has asked the walk-through question,
+// so the user is offered it without having to ask. Changes that are no longer uncommitted (committed, or undone)
+// need no question.
+func decideWalkthrough(ctx context.Context, in guard.Input, headless bool) guard.Decision {
+	allow := guard.Decision{Allow: true}
+	if headless || os.Getenv(respondEnv) == "1" {
+		return allow
+	}
+	facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in)
+	// Twice refused is enough: an agent that cannot ask must still be able to end its reply.
+	if !ok || !facts.WalkthroughDue() || facts.WalkthroughRefusals >= maxWalkthroughRefusals || !uncommitted(ctx, in.Cwd) {
+		return allow
+	}
+	return guard.Decision{Reason: "codeforge blocked this: you changed files and have not asked the user to walk through them. Before ending the reply, " +
+		"show each changed file as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify. " +
+		"Then ask with ask_user, the commit message in the question, with \"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
+		"\"Commit only\" (value commit) and \"Not yet\" (value wait)."}
+}
+
+// maxWalkthroughRefusals is how often an end of reply is refused for want of the walk-through question.
+const maxWalkthroughRefusals = 2
+
+// uncommitted reports whether the checkout at dir has changes git would commit; true when it cannot tell.
+var uncommitted = func(ctx context.Context, dir string) bool {
+	if dir == "" {
+		return true
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain")
+	out, err := cmd.Output()
+	return err != nil || strings.TrimSpace(string(out)) != ""
 }
 
 // respondEnv marks a session started by codeforge respond.
@@ -159,6 +196,12 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	d := guard.DecideOutsideReview(in)
 	if review {
 		d = guard.Decide(in, true)
+	}
+	if !d.Allow && !review && os.Getenv(noAskEnv) != "1" {
+		// Accepting a gate finding or resetting the gate is the user's call: made by picking it from a question.
+		if facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in); ok && guard.GateCommandApproved(in, facts) {
+			d = guard.Decision{Allow: true}
+		}
 	}
 	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
 		d = decideCommit(ctx, in, os.Getenv(noAskEnv) == "1")

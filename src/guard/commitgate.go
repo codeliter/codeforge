@@ -217,9 +217,10 @@ func ScriptCommands(code string) []string {
 const (
 	AnswerCommit = "commit"
 	AnswerPush   = "push"
-	AnswerPR     = "pr"         // open the drafted pull request
-	AnswerPost   = "post"       // post the reply just shown
-	posted       = "\x00posted" // a reply went up since: never a pick, so it never matches one
+	AnswerPR     = "pr"          // open the drafted pull request
+	AnswerPost   = "post"        // post the reply just shown
+	posted       = "\x00posted"  // a reply went up since: never a pick, so it never matches one
+	skipped      = "\x00skipped" // the user skipped a question
 )
 
 // WalkthroughAnswers are the user's picks from ask_user questions since the agent's last edit in the transcript at
@@ -255,7 +256,14 @@ type SessionFacts struct {
 	PlanAnswer string
 	// ExpertGranted is an "expert" pick since the last hand-off to the expert: each pick covers one.
 	ExpertGranted bool
+	// WalkthroughRefusals counts the ends of reply refused since the last edit for want of the walk-through question.
+	WalkthroughRefusals int
+	// LastQuestion and LastAnswer are the latest ask_user question the user answered, and the pick.
+	LastQuestion, LastAnswer string
 }
+
+// walkthroughRefusal marks the guard's refusal of an end of reply that skipped the walk-through question.
+const walkthroughRefusal = "have not asked the user to walk through them"
 
 // ReadSessionFacts reads the transcript at path; ok is false when it cannot be read. current is the call being
 // decided: its own start, when Empryo wrote it already, is no earlier work. Every other call still running counts as
@@ -298,6 +306,9 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 			}
 			delete(started, r.ID)
 			if r.Output.Type == "error-text" {
+				if EndsReply(in) && strings.Contains(r.Output.Value, walkthroughRefusal) {
+					facts.WalkthroughRefusals++
+				}
 				continue // refused by a hook, or failed: it edited, posted and handed off nothing
 			}
 			facts.took(in, r.Output.Value)
@@ -349,10 +360,18 @@ func (f *SessionFacts) took(in Input, output string) {
 	if nestedName(in.Tool, in.Args) == "ask_user" {
 		v, picked := strings.CutPrefix(output, "User selected: ")
 		if !picked {
+			if strings.Contains(output, "skipped") {
+				f.Answers = append(f.Answers, skipped) // the user saw the question and put it aside
+			}
 			return
 		}
 		v = strings.TrimSpace(v)
 		f.Answers = append(f.Answers, v)
+		var q struct {
+			Question string `json:"question"`
+		}
+		_ = json.Unmarshal(nestedArgs(in.Tool, in.Args), &q) //nolint:errcheck // a question without text names nothing
+		f.LastQuestion, f.LastAnswer = q.Question, v
 		// The plan and hand-off answers count only from their own questions, told by their options.
 		labels := askLabels(in)
 		switch {
@@ -363,9 +382,13 @@ func (f *SessionFacts) took(in Input, output string) {
 		}
 		return
 	}
+	if isGateDecision(in) {
+		f.LastAnswer = "" // one pick covers one run of the command
+	}
 	if Edits(in) {
 		f.Edited = true
 		f.Answers = nil // the change moved on: earlier answers were about what it was
+		f.WalkthroughRefusals = 0
 	}
 	for range Posts(in) {
 		f.Answers = append(f.Answers, posted) // a "post" answer covers one reply, the one that went up
@@ -475,3 +498,57 @@ func countExpert(v any) int {
 // expertInScript counts the hand-offs to codeforge-expert a script could make: every place it names the agent. A
 // script is not parsed (see Edits), so the name anywhere counts, a mention in text too; such a script asks first.
 func expertInScript(code string) int { return strings.Count(code, "codeforge-expert") }
+
+// walkthroughPicks are the answers to the walk-through question.
+var walkthroughPicks = []string{"open", AnswerPush, AnswerCommit, "wait", skipped}
+
+// WalkthroughDue reports whether the agent edited files since the user last answered the walk-through question (or
+// skipped a question), so the reply must not end before it is asked.
+func (f SessionFacts) WalkthroughDue() bool {
+	return f.Edited && !slices.ContainsFunc(f.Answers, func(a string) bool { return slices.Contains(walkthroughPicks, a) })
+}
+
+// EndsReply reports whether a tool call ends the agent's reply.
+func EndsReply(in Input) bool { return nestedName(in.Tool, in.Args) == "final_response" }
+
+// GateCommandApproved reports whether a tool call runs only "codeforge gate accept …" or "codeforge gate reset", and
+// the user's latest answer picked it from a question that showed that exact command: the user's own decision, made in
+// the session instead of their terminal.
+func GateCommandApproved(in Input, f SessionFacts) bool {
+	cmds := shellCommands(in)
+	if len(cmds) != 1 || len(cmds[0]) < 3 || cmds[0][0] != "codeforge" || cmds[0][1] != "gate" {
+		return false
+	}
+	w := cmds[0]
+	if expandsArgs(w) || slices.ContainsFunc(w, func(a string) bool { return strings.ContainsAny(a, "$`*?[{~") }) {
+		return false // what runs would not be what the question showed
+	}
+	want := map[string]string{"accept": "accept", "reset": "reset"}[w[2]]
+	if want == "" || f.LastAnswer != want {
+		return false
+	}
+	// The whole command, not a shorter one inside it: what follows it in the question ends it.
+	q, cmd := strings.Join(strings.Fields(f.LastQuestion), " "), strings.Join(w, " ")
+	for i := strings.Index(q, cmd); i >= 0; {
+		rest := q[i+len(cmd):]
+		if rest == "" || strings.ContainsRune(".\"'`)?", rune(rest[0])) {
+			return true
+		}
+		next := strings.Index(q[i+1:], cmd)
+		if next < 0 {
+			break
+		}
+		i += next + 1
+	}
+	return false
+}
+
+// isGateDecision reports a call that ran codeforge gate accept or reset.
+func isGateDecision(in Input) bool {
+	for _, w := range shellCommands(in) {
+		if len(w) >= 3 && w[0] == "codeforge" && w[1] == "gate" && (w[2] == "accept" || w[2] == "reset") {
+			return true
+		}
+	}
+	return false
+}

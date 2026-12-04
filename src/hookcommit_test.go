@@ -1,6 +1,7 @@
 package src
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -86,6 +87,79 @@ func TestHook_PlanAndExpertWaitForTheirAnswers(t *testing.T) {
 			require.Equal(t, 0, code, stderr.String())
 		})
 	}
+}
+
+func TestHook_AReplyThatEditedEndsWithTheWalkthroughQuestion(t *testing.T) {
+	old := uncommitted
+	t.Cleanup(func() { uncommitted = old })
+	dirty := true
+	uncommitted = func(context.Context, string) bool { return dirty }
+	end := func(t *testing.T, log string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "session.jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+		raw, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "final_response", "cwd": "/", "transcript_path": path, "tool_input": map[string]string{"answer": "Done."}})
+		require.NoError(t, err)
+		return string(raw)
+	}
+	refused := `{"k":"tool-start","toolCallId":"f","name":"final_response","args":{"answer":"Done."}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"f","output":{"type":"error-text","value":"[Hook blocked] codeforge blocked this: you changed files and have not asked the user to walk through them."}}` + "\n"
+	pick := func(answer string) string {
+		return `{"k":"tool-start","toolCallId":"w","name":"ask_user","args":{}}` + "\n" + `{"k":"tool-end","toolCallId":"w","output":{"type":"text","value":"` + answer + `"}}` + "\n"
+	}
+	for _, tc := range []struct {
+		name, log     string
+		clean, headed bool
+		blocked       bool
+	}{
+		{"edited and not asked", logEdited, false, true, true},
+		{"asked, Not yet", logEdited + pick("User selected: wait"), false, true, false},
+		{"asked and skipped", logEdited + pick("User skipped this question."), false, true, false},
+		{"another question is no walk-through", logEdited + pick("User selected: here"), false, true, true},
+		{"nothing edited", "", false, true, false},
+		{"already committed", logEdited, true, true, false},
+		{"nobody to ask", logEdited, false, false, false},
+		{"refused twice already, it may end", logEdited + refused + refused, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CODEFORGE_GUARD", "")
+			t.Setenv(modeEnv, modeWork)
+			t.Setenv(modeJudgeEnv, "")
+			t.Setenv(respondEnv, "")
+			t.Setenv(noAskEnv, "")
+			if !tc.headed {
+				t.Setenv(noAskEnv, "1")
+			}
+			dirty = !tc.clean
+			var stderr strings.Builder
+			code := runHook(t.Context(), t.TempDir(), strings.NewReader(end(t, tc.log)), &stderr)
+			if tc.blocked {
+				require.Equal(t, hookExitBlock, code)
+				require.Contains(t, stderr.String(), "Open the changes in my IDE")
+				return
+			}
+			require.Equal(t, 0, code, stderr.String())
+		})
+	}
+}
+
+func TestHook_TheUserAcceptsAGateFindingByPickingIt(t *testing.T) {
+	t.Setenv("CODEFORGE_GUARD", "")
+	t.Setenv(modeEnv, modeTicket)
+	t.Setenv(modeJudgeEnv, "")
+	t.Setenv(noAskEnv, "")
+	t.Setenv(respondEnv, "")
+	t.Setenv(planAgreedEnv, "1")
+	ask := func(answer string) string {
+		return `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"question":"Reset the gate? This runs: codeforge gate reset","options":[{"label":"Reset the gate","value":"reset"}]}}` + "\n" +
+			`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":"User selected: ` + answer + `"}}` + "\n"
+	}
+	for answer, want := range map[string]int{"reset": 0, "stop": hookExitBlock} {
+		var stderr strings.Builder
+		require.Equal(t, want, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, "codeforge gate reset", ask(answer))), &stderr), answer)
+	}
+	var stderr strings.Builder
+	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, "codeforge gate reset", "")), &stderr), "nothing asked")
 }
 
 func TestHook_TheExpertFailsClosed(t *testing.T) {

@@ -211,6 +211,33 @@ func TestSessionFacts_ARefusedOrFailedCallDidNothing(t *testing.T) {
 	require.True(t, facts.ExpertGranted, "a hand-off that failed used up nothing")
 }
 
+func TestGateCommandApproved_OnlyThePickedCommandRuns(t *testing.T) {
+	facts := SessionFacts{LastQuestion: "Accept a.go:12 as it is? This runs: codeforge gate accept a.go:12 the retry is bounded elsewhere", LastAnswer: "accept"}
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:12 the retry is bounded elsewhere"), facts))
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept b.go:3 x"), facts), "another finding")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset"), facts), "another command")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:12 the retry is bounded elsewhere && rm x"), facts), "and something else")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:12 the retry is bounded elsewhere"), SessionFacts{LastQuestion: facts.LastQuestion, LastAnswer: "keep"}), "the user kept it blocking")
+	reset := SessionFacts{LastQuestion: "Reset the gate? This runs: codeforge gate reset", LastAnswer: "reset"}
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset"), reset))
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset $X"), reset))
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:12 the"), facts), "a shorter command inside the one shown")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:1"), facts))
+
+	// One pick covers one run.
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	log := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"question":"Reset the gate? This runs: codeforge gate reset"}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":"User selected: reset"}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+	f, _ := ReadSessionFacts(path)
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset"), f))
+	log += `{"k":"tool-start","toolCallId":"r","name":"shell","args":{"command":"codeforge gate reset"}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"r","output":{"type":"text","value":"run count cleared"}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+	f, _ = ReadSessionFacts(path)
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset"), f))
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,

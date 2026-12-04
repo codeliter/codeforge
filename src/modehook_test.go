@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,6 +77,30 @@ func TestAsksToSwitch_OnlyTheModeQuestionCounts(t *testing.T) {
 	} {
 		require.Equal(t, tc.want, asksToSwitch(tc.tool, json.RawMessage(tc.args)), tc.name)
 	}
+}
+
+func TestPostEdit_RemindsTheAgentAfterAnEdit(t *testing.T) {
+	run := func(mode, tool, args string) string {
+		t.Setenv(modeEnv, mode)
+		t.Setenv(noAskEnv, "")
+		t.Setenv(respondEnv, "")
+		r, w, err := os.Pipe()
+		require.NoError(t, err)
+		_, err = w.WriteString(`{"hook_event_name":"PostToolUse","tool_name":"` + tool + `","tool_input":` + args + `}`)
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		oldIn, oldOut := os.Stdin, hookOut
+		var out strings.Builder
+		os.Stdin, hookOut = r, &out
+		t.Cleanup(func() { os.Stdin, hookOut = oldIn, oldOut })
+		require.Equal(t, 0, PostEdit(t.Context()))
+		os.Stdin, hookOut = oldIn, oldOut
+		return out.String()
+	}
+	require.Contains(t, run(modeWork, "edit_file", `{"path":"a.go"}`), "Open the changes in my IDE")
+	require.Contains(t, run(modeTicket, "shell", `{"command":"printf x > a.go"}`), "codeforge-walkthrough")
+	require.Empty(t, run(modeWork, "grep", `{"pattern":"x"}`), "a read is no edit")
+	require.Empty(t, run("respond", "edit_file", `{"path":"a.go"}`), "respond's view shows its fixes itself")
 }
 
 func TestFirstMessage(t *testing.T) {
