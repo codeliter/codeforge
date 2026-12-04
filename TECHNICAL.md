@@ -472,6 +472,11 @@ tell it from a Steel theme you chose); recover with `/theme`. Ledgers from v0.11
 started while a Codeforge TUI is open shows Steel too, and a setting Empryo saves in the instant between Codeforge reading
 and replacing the file can be lost.
 
+`review.time_limit` is the longest one reviewer or juror runs, from `1m` to `4m30s` (default `3m`;
+`CODEFORGE_REVIEW_TIME_LIMIT` overrides it). The whole review's clock is that plus 90 seconds for collecting the
+change, the judges and the reserve. A slower reviewer needs more on a large change: in the large-diff eval Kimi K3.1
+Pro returned a review in few runs at 3m, 5 of 6 at 4m and every run at 5m.
+
 `review.sensitive_paths` lets a repository's owners name paths that always get the `risky` tier, whatever the judges
 say: `auth/` (a directory of that name at any depth), `src/guard/*.go` (a path) or `*.sql` (a file name). A project
 file adds to the global list and never removes from it, so it can only add scrutiny. A change of 100 KB or more of

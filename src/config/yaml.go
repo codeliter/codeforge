@@ -156,6 +156,9 @@ func Merge(base, local Config) Config {
 	if local.Review.Light != "" {
 		base.Review.Light = local.Review.Light
 	}
+	if local.Review.TimeLimit != "" {
+		base.Review.TimeLimit = local.Review.TimeLimit
+	}
 	if local.Review.SecondOpinion != nil {
 		base.Review.SecondOpinion = local.Review.SecondOpinion
 	}

@@ -9,8 +9,8 @@ import (
 // reason; setup before that moment is not counted. AgentLimit is the longest any one reviewer or juror runs, from its
 // own start, and is always cut short by HardLimit. These are variables only so tests can shrink them.
 var (
-	HardLimit  = 270 * time.Second
-	AgentLimit = 180 * time.Second
+	HardLimit  = DefaultAgentLimit + setupAndReserve
+	AgentLimit = DefaultAgentLimit
 	// Reserve is kept after the agents' deadline for killing stragglers, writing the draft and opening the session.
 	Reserve = 10 * time.Second
 	// LoadLimit caps all the gh and git calls that collect the change together.
@@ -24,6 +24,22 @@ var (
 	// MinRun is the least time worth launching a reviewer for: Empryo's start-up alone takes several seconds.
 	MinRun = 20 * time.Second
 )
+
+// DefaultAgentLimit is how long one reviewer runs when review.time_limit sets nothing, and setupAndReserve what the
+// whole review needs besides: collecting the change, the judges, and the Reserve after the agents.
+const (
+	DefaultAgentLimit = 180 * time.Second
+	setupAndReserve   = 90 * time.Second
+)
+
+// SetAgentLimit makes d the longest one reviewer runs, the review's whole clock growing with it; 0 keeps the default.
+// It is called once, before a review or gate starts its clock.
+func SetAgentLimit(d time.Duration) {
+	if d <= 0 {
+		d = DefaultAgentLimit
+	}
+	AgentLimit, HardLimit = d, d+setupAndReserve
+}
 
 type deadlineKey struct{}
 

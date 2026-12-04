@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +52,22 @@ func TestLoadConfig_ReviewerMustDifferFromCoder(t *testing.T) {
 
 	_, err := LoadGlobal(t.TempDir())
 	require.ErrorIs(t, err, ErrReviewerIsCoder)
+}
+
+func TestReviewTimeLimit(t *testing.T) {
+	for in, want := range map[string]time.Duration{"": 0, "4m": 4 * time.Minute, "4m30s": 270 * time.Second, "1m": time.Minute} {
+		got, err := ReviewConfig{TimeLimit: in}.ReviewTimeLimit()
+		require.NoError(t, err, in)
+		require.Equal(t, want, got, in)
+	}
+	for _, bad := range []string{"4m31s", "5m", "59s", "four minutes", "-1m"} {
+		_, err := ReviewConfig{TimeLimit: bad}.ReviewTimeLimit()
+		require.ErrorIs(t, err, ErrReviewTimeLimit, bad)
+		require.ErrorIs(t, Validate(Config{Review: ReviewConfig{TimeLimit: bad}}), ErrReviewTimeLimit, bad)
+	}
+	require.Equal(t, "4m", Merge(Config{Review: ReviewConfig{TimeLimit: "3m"}}, Config{Review: ReviewConfig{TimeLimit: "4m"}}).Review.TimeLimit, "a project's limit wins")
+	t.Setenv("CODEFORGE_REVIEW_TIME_LIMIT", "2m")
+	require.Equal(t, "2m", Environment(Config{}).Review.TimeLimit)
 }
 
 func TestLightModelCannotBeTheCoder(t *testing.T) {

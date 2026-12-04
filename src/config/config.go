@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"maps"
 	"slices"
@@ -22,6 +23,7 @@ var (
 	ErrSecondOpinionIsCoder    = errors.New("review.second_opinion must not include model, the model that writes the code")
 	ErrDuplicateModels         = errors.New("model IDs must be unique within each role")
 	ErrSensitivePath           = errors.New("review.sensitive_paths holds an unusable pattern")
+	ErrReviewTimeLimit         = errors.New("review.time_limit must be a duration from 1m to 4m30s")
 )
 
 type Config struct {
@@ -43,6 +45,31 @@ type ReviewConfig struct {
 	// SensitivePaths are paths the repository's owners always want reviewed at the risky tier, whatever the judges say:
 	// "auth/" (any directory of that name), "src/guard/*.go" (a path) or "*.sql" (a file name). They only add scrutiny.
 	SensitivePaths []string `json:"sensitive_paths,omitempty" yaml:"sensitive_paths,omitempty"` //nolint:tagliatelle // Preserve the established configuration keys.
+	// TimeLimit is the longest one reviewer or juror runs, as a Go duration ("4m"): longer lets a slow model finish a
+	// large change. Empty is review.DefaultAgentLimit; it is never more than MaxReviewTimeLimit.
+	TimeLimit string `json:"time_limit,omitempty" yaml:"time_limit,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
+}
+
+// The bounds of review.time_limit: below the least a reviewer needs to start and read a change, or above what keeps a
+// review short enough to wait for, it is refused.
+const (
+	MinReviewTimeLimit = time.Minute
+	MaxReviewTimeLimit = 4*time.Minute + 30*time.Second
+)
+
+// ReviewTimeLimit is the configured reviewer time limit, 0 when none is set.
+func (r ReviewConfig) ReviewTimeLimit() (time.Duration, error) {
+	if r.TimeLimit == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(r.TimeLimit)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %q is no duration such as 4m or 3m30s", ErrReviewTimeLimit, r.TimeLimit)
+	}
+	if d < MinReviewTimeLimit || d > MaxReviewTimeLimit {
+		return 0, fmt.Errorf("%w: %s is outside %s to %s", ErrReviewTimeLimit, d, MinReviewTimeLimit, MaxReviewTimeLimit)
+	}
+	return d, nil
 }
 
 const (
@@ -94,7 +121,7 @@ func LoadBase(home string) (Config, error) {
 // EnvironmentNames are the variables Environment reads, for whatever must run without a caller's overrides.
 var EnvironmentNames = []string{
 	"CODEFORGE_MODEL", "CODEFORGE_INIT", "CODEFORGE_EXPERT", "CODEFORGE_MODE", "CODEFORGE_REVIEW_MODEL",
-	"CODEFORGE_REVIEW_LIGHT_MODEL", "CODEFORGE_JUDGES", "CODEFORGE_REVIEW_SECOND_OPINION",
+	"CODEFORGE_REVIEW_LIGHT_MODEL", "CODEFORGE_REVIEW_TIME_LIMIT", "CODEFORGE_JUDGES", "CODEFORGE_REVIEW_SECOND_OPINION",
 }
 
 // Environment applies the one-off overrides named in EnvironmentNames on top of cfg.
@@ -105,6 +132,7 @@ func Environment(cfg Config) Config {
 	OverrideEnv(&cfg.DefaultMode, "CODEFORGE_MODE")
 	OverrideEnv(&cfg.Review.Model, "CODEFORGE_REVIEW_MODEL")
 	OverrideEnv(&cfg.Review.Light, "CODEFORGE_REVIEW_LIGHT_MODEL")
+	OverrideEnv(&cfg.Review.TimeLimit, "CODEFORGE_REVIEW_TIME_LIMIT")
 	overrideList(&cfg.Judges, "CODEFORGE_JUDGES")
 	overrideList(&cfg.Review.SecondOpinion, "CODEFORGE_REVIEW_SECOND_OPINION")
 	return cfg
@@ -152,6 +180,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Model != "" && cfg.Review.Light == cfg.Model {
 		return fmt.Errorf("%w (%s)", ErrLightIsCoder, cfg.Model)
+	}
+	if _, err := cfg.Review.ReviewTimeLimit(); err != nil {
+		return err
 	}
 	for _, p := range cfg.Review.SensitivePaths {
 		if why := review.ValidSensitivePattern(p); why != "" {

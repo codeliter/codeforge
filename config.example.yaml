@@ -35,6 +35,9 @@ review:
   sensitive_paths:
     - auth/
     - "*.sql"
+  # The longest one reviewer runs, from 1m to 4m30s; the default is 3m. A slower model may need more on a large change
+  # (Kimi K3.1 Pro: 3m times out on most large diffs, 4m finishes most, 4m30s nearly all). The whole review gets 90s more.
+  time_limit: 3m
 init: Sonnet 5.5
 
 # Explicit provider/model values are advanced overrides; they keep native fallback.
