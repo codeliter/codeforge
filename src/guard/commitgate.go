@@ -516,15 +516,23 @@ func EndsReply(in Input) bool { return nestedName(in.Tool, in.Args) == "final_re
 // the session instead of their terminal.
 func GateCommandApproved(in Input, f SessionFacts) bool {
 	cmds := shellCommands(in)
-	if len(cmds) != 1 || len(cmds[0]) < 3 || cmds[0][0] != "codeforge" || cmds[0][1] != "gate" {
+	if len(cmds) != 1 || len(cmds[0]) < 3 || cmds[0][0] != "codeforge" {
 		return false
 	}
 	w := cmds[0]
 	if expandsArgs(w) || slices.ContainsFunc(w, func(a string) bool { return strings.ContainsAny(a, "$`*?[{~") }) {
 		return false // what runs would not be what the question showed
 	}
-	want := map[string]string{"accept": "accept", "reset": "reset"}[w[2]]
-	if want == "" || f.LastAnswer != want {
+	want := userDecision(w)
+	if want == "set" {
+		// A role and its models, no flag: the picker needs a person, and a flag is refused when it runs anyway.
+		if len(w) < 5 || slices.ContainsFunc(w[3:], func(a string) bool { return strings.HasPrefix(a, "-") }) {
+			return false
+		}
+		// Several fixes may be offered in one question, so the pick itself names the command: its value is it.
+		want = strings.Join(w, " ")
+	}
+	if want == "" || strings.Join(strings.Fields(f.LastAnswer), " ") != want {
 		return false
 	}
 	// The whole command, not a shorter one inside it: what follows it in the question ends it.
@@ -543,10 +551,35 @@ func GateCommandApproved(in Input, f SessionFacts) bool {
 	return false
 }
 
-// isGateDecision reports a call that ran codeforge gate accept or reset.
+// userDecision is the answer value that lets the agent run a codeforge command that is the user's decision: "accept"
+// for gate accept, "reset" for gate reset, "set" for models set (model set too); "" for any other command.
+func userDecision(w []string) string {
+	if len(w) < 3 || w[0] != "codeforge" {
+		return ""
+	}
+	switch {
+	case w[1] == "gate" && (w[2] == "accept" || w[2] == "reset"):
+		return w[2]
+	case (w[1] == "models" || w[1] == "model") && w[2] == "set": // the picker too, which only a person can work
+		return "set"
+	}
+	return ""
+}
+
+// isGateDecision reports a call that ran one of the user's decisions picked from a question.
 func isGateDecision(in Input) bool {
 	for _, w := range shellCommands(in) {
-		if len(w) >= 3 && w[0] == "codeforge" && w[1] == "gate" && (w[2] == "accept" || w[2] == "reset") {
+		if userDecision(w) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetsModels reports whether a tool call changes which model does what: codeforge models set, in any form.
+func SetsModels(in Input) bool {
+	for _, w := range shellCommands(in) {
+		if userDecision(w) == "set" {
 			return true
 		}
 	}

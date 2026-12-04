@@ -32,6 +32,16 @@ func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decis
 	if guard.EndsReply(in) {
 		return decideWalkthrough(ctx, in, headless)
 	}
+	if guard.SetsModels(in) {
+		// Which model does what is the user's choice: made by picking the exact command from a question.
+		facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in)
+		if headless || !ok || !guard.GateCommandApproved(in, facts) {
+			return guard.Decision{Reason: "codeforge blocked this: changing a model is the user's choice. Ask with ask_user, the exact command in the question " +
+				"in backticks (\"Make `opencode-go/deepseek-v4-pro` the reviewer? This runs: `codeforge models set review.model opencode-go/deepseek-v4-pro`\"), " +
+				`one option per fix whose value is its exact command, and "Leave it" (value keep). Run exactly the picked command.`}
+		}
+		return allow
+	}
 	handOffs, edit := guard.ExpertHandOffs(in), guard.Edits(in)
 	expert := handOffs > 0
 	if !expert && !edit {

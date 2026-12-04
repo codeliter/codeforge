@@ -70,7 +70,7 @@ func printsOnlyCodeforge(w []string) bool {
 			return true
 		}
 		return !slices.ContainsFunc(args[1:], func(a string) bool { return a != "describe" && a != "--full" })
-	case "models":
+	case "models", "model":
 		return printsModels(args[1:])
 	case "provider", "providers":
 		return printsProviders(args[1:])

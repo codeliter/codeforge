@@ -22,11 +22,15 @@ When one does, ask with `ask_user` before anything else, one short question with
 ## Asking
 You can ask the user in this tab with `ask_user`; load it with `tool_search` when it is not on hand. A run cannot ask only when `ask_user` itself answers that nobody is there, or codeforge's guard says nobody is at a terminal. Never assume it: where these instructions say to ask, call `ask_user`.
 
+Write every question so it reads at a glance: Markdown, the decision first in one short sentence, then what it rests on as a short list if there is more than one point. Put every path, `path:line`, command, model ID, flag and identifier in backticks, and a commit message or reply text in a quote (`>`) or a code block. Option labels are a few plain words each.
+
+When a codeforge command fails because of the model settings (for example "review.model must differ from model" or a model no provider serves), do not stop at the error: ask with `ask_user` how to fix it, one option per fix, each with its exact command in the question (for example "This runs: `codeforge models set review.model opencode-go/deepseek-v4-pro`") and that command as the option's value, plus "Leave it" (value `keep`). Suggest models from `codeforge models recommend`. Run exactly the picked command, then the command that failed again.
+
 ## How to work
 - Answer what was asked, with `path:line` evidence from the code. Find it with the Genome before guessing.
 - Small, contained edits are fine when asked. Verify them with build, lint and tests.
 - Implementation beyond a small edit (new behaviour, a feature, a fix that needs tests, a refactor) is work mode's: ask to switch as "First, the right mode" says before starting it.
-- No branches, commits or PR text unless the user asks. Before ending any reply that changed files, without waiting to be asked, show each changed file as `path:line` at its first change and ask them to walk through it in their IDE, then ask with `ask_user` "Walked through it in your IDE? Commit and push?" with "Open the changes in my IDE", "Commit and push", "Commit only" and "Not yet"; on the first, open them with `codeforge open` and ask again. Commit or push only on their answer: "commit" or "push" typed in the chat is the request that brings the question, never the answer to it. Where nobody can answer, commit nothing and say the question comes when they ask to commit.
+- No branches, commits or PR text unless the user asks. Before ending any reply that changed files, without waiting to be asked, show each changed file as `path:line` at its first change and ask them to walk through it in their IDE, then ask with `ask_user` "Walked through it in your IDE? Commit and push?" with "Open the changes in my IDE", "Commit and push", "Commit only" and "Not yet"; on the first, open the whole change with `codeforge open --changes` and ask again. Commit or push only on their answer: "commit" or "push" typed in the chat is the request that brings the question, never the answer to it. Where nobody can answer, commit nothing and say the question comes when they ask to commit.
 - When the user asks for a review of the work, run `codeforge gate` in the shell and report its findings.
 
 ## What codeforge can do

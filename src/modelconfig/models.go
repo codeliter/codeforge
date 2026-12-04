@@ -125,6 +125,10 @@ func RunModels(ctx context.Context, home, bin string, args []string) error {
 	switch sub {
 	case "set":
 		rest := args[1:]
+		// A role or its model left out is asked for, with suggestions, at a terminal.
+		if len(rest) < 2 && setInteractive() {
+			return runModelsSetInteractive(ctx, home, bin, cfg, rest)
+		}
 		if len(rest) == 0 {
 			return fmt.Errorf("%w; roles: %s", errModelsUsage, config.RoleKeys())
 		}
@@ -133,7 +137,16 @@ func RunModels(ctx context.Context, home, bin string, args []string) error {
 		if flag := slices.IndexFunc(rest, func(a string) bool { return strings.HasPrefix(a, "-") }); flag >= 0 {
 			return fmt.Errorf("%w; it takes no flags (%s) and always writes the global configuration", errModelsUsage, rest[flag])
 		}
+		saved := config.Clone(cfg)
 		if err := config.Apply(&cfg, key, models); err != nil {
+			return err
+		}
+		if err := validateSet(cfg); err != nil {
+			// At a terminal the conflict is fixed in the picker; anywhere else it is said and nothing is written.
+			if setInteractive() {
+				fmt.Fprintln(os.Stderr, "codeforge:", err)
+				return runModelsSetInteractive(ctx, home, bin, saved, []string{key}) // what is saved, not the refused choice
+			}
 			return err
 		}
 		if err := config.WriteFile(home, cfg); err != nil {

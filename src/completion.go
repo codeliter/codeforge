@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/codeliter/codeforge/src/config"
 )
 
 var errCompletionShell = errors.New("usage: codeforge completion bash|zsh|fish")
@@ -52,7 +54,7 @@ var completionTree = []struct {
 		{"--persona", "Start from a described persona"}, {"--global", "Set the persona for every project"},
 	}},
 	{word{"doctor", "Check setup, sign-in, models, persona and trust"}, nil},
-	{word{"open", "Open files in your IDE at a line"}, []word{{"--list", "List the IDEs found here, best fit first"}, {"--ide", "Use this IDE, and remember it"}}},
+	{word{"open", "Open the uncommitted change, or files at a line, in your IDE"}, []word{{"--changes", "Open the whole uncommitted change as one diff"}, {"--list", "List the IDEs found here, best fit first"}, {"--ide", "Use this IDE, and remember it"}}},
 	{word{"persona", "Show your persona and where it came from"}, []word{{"describe", "Show your persona and where it came from"}, {"update", "Relearn your persona from your history"}, {"revert", "Put back the persona the last update replaced"}, {"clear", "Remove your global persona, keeping a copy to revert to"}, {"share", "Put your persona for this repository into it, for your team"}, {"list", "List your private repository personas"}, {"forget", "Remove a private repository persona"}}},
 	{word{"sessions", "Pick a session of this directory and open it"}, []word{{"--all", "Every project's sessions"}, {"--list", "Print the sessions instead"}}},
 	{word{"models", "Choose, check and apply models"}, []word{
@@ -142,6 +144,8 @@ func bashCompletion() string {
 		}
 	}
 	b.WriteString("\t--cwd) COMPREPLY=($(compgen -d -- \"$cur\")); return ;;\n\tesac\n")
+	// codeforge models set ROLE: the roles; Enter alone asks for them, with suggestions.
+	fmt.Fprintf(&b, "\tif [[ $COMP_CWORD -eq 3 && \"${COMP_WORDS[2]}\" == set ]] && [[ \"${COMP_WORDS[1]}\" == model || \"${COMP_WORDS[1]}\" == models ]]; then\n\t\tCOMPREPLY=($(compgen -W %q -- \"$cur\"))\n\t\treturn\n\tfi\n", names(roleWords()))
 	var top []word
 	for _, c := range completionTree {
 		top = append(top, c.cmd)
@@ -176,6 +180,11 @@ func zshCompletion() string {
 		}
 	}
 	b.WriteString("\t--cwd) _files -/; return ;;\n\tesac\n")
+	b.WriteString("\tif (( CURRENT == 4 )) && [[ \"${words[3]}\" == set && ( \"${words[2]}\" == model || \"${words[2]}\" == models ) ]]; then\n\t\titems=(")
+	for _, r := range roleWords() {
+		b.WriteString(" " + zshQuote(r))
+	}
+	b.WriteString(" )\n\t\t_describe -t roles 'model role' items\n\t\treturn\n\tfi\n")
 	b.WriteString("\tif (( CURRENT == 2 )); then\n\t\titems=(")
 	for _, c := range completionTree {
 		b.WriteString(" " + zshQuote(c.cmd))
@@ -201,6 +210,15 @@ func zshCompletion() string {
 	return b.String()
 }
 
+// roleWords are the model roles codeforge models set takes, with what each is for.
+func roleWords() []word {
+	out := make([]word, len(config.Roles))
+	for i, r := range config.Roles {
+		out[i] = word{r.Key, r.Why}
+	}
+	return out
+}
+
 // fishQuote quotes s for fish.
 func fishQuote(s string) string {
 	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", `\'`) + "'"
@@ -214,6 +232,10 @@ func fishCompletion() string {
 	}
 	for _, f := range topFlags {
 		fmt.Fprintf(&b, "complete -c codeforge -n '__fish_use_subcommand' -l %s -d %s\n", strings.TrimPrefix(f.name, "--"), fishQuote(f.about))
+	}
+	roleCond := fishQuote("__fish_seen_subcommand_from model models; and __fish_seen_subcommand_from set")
+	for _, r := range roleWords() {
+		fmt.Fprintf(&b, "complete -c codeforge -n %s -a %s -d %s\n", roleCond, fishQuote(r.name), fishQuote(r.about))
 	}
 	for _, c := range completionTree {
 		for _, w := range c.words {

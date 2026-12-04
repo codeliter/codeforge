@@ -23,7 +23,7 @@ import (
 // which one is running), and remembers the one the user picks.
 
 var (
-	errOpenUsage = errors.New("usage: codeforge open [--list] [--ide ID] PATH[:LINE]")
+	errOpenUsage = errors.New("usage: codeforge open [--list] [--ide ID] [--changes | PATH[:LINE]...]")
 	errNoIDE     = errors.New("no IDE found on this machine")
 	errPickIDE   = errors.New("more than one IDE fits; pick one with --ide ID, which is remembered")
 )
@@ -338,12 +338,14 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 	if err != nil {
 		return fmt.Errorf("finding working directory: %w", err)
 	}
-	list, pick := false, ""
+	list, pick, changes := false, "", false
 	var places []idePlace
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--list":
 			list = true
+		case args[i] == "--changes":
+			changes = true
 		case args[i] == "--ide" && i+1 < len(args):
 			pick = args[i+1]
 			i++
@@ -357,6 +359,9 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 			places = append(places, p)
 		}
 	}
+	if changes && len(places) > 0 {
+		return fmt.Errorf("%w: --changes opens the whole change; give it no paths", errOpenUsage)
+	}
 	root := dir
 	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
 		root = strings.TrimSpace(string(out))
@@ -368,6 +373,13 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 	if list {
 		listIDEs(w, found)
 		return nil
+	}
+	if changes {
+		diff, err := writeChanges(ctx, root)
+		if err != nil {
+			return err
+		}
+		places = []idePlace{{Path: diff}}
 	}
 	if len(places) == 0 {
 		return errOpenUsage
@@ -390,11 +402,90 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 		listIDEs(w, found)
 		return errPickIDE
 	}
+	if changes {
+		// The project first, so the IDE's own changes view has them all; then the whole change as one diff.
+		if err := launchIDE(use.Launcher, []string{root}); err != nil {
+			return err
+		}
+	}
 	for _, a := range ideArgs(use.Kind, places) {
 		if err := launchIDE(use.Launcher, a); err != nil {
 			return err
 		}
 	}
+	if changes {
+		fmt.Fprintf(w, "Opened the project and all its changes (%s) in %s.\n", places[0].Path, use.Name)
+		return nil
+	}
 	fmt.Fprintf(w, "Opened %d file(s) in %s.\n", len(places), use.Name)
 	return nil
+}
+
+// errNoChanges says there is nothing uncommitted to show; errNotRepo, that there is no checkout to show it from.
+var (
+	errNoChanges = errors.New("no uncommitted changes to open")
+	errNotRepo   = errors.New("codeforge open --changes needs a git repository")
+)
+
+// Past these, a new file is named in the diff, not shown: a big or generated untracked tree stays quick to write and
+// to read.
+const (
+	maxNewFiles    = 200
+	maxNewFileSize = 1 << 20
+)
+
+// writeChanges writes every uncommitted change in the checkout at root, new files included, as one diff in its git
+// directory, and returns the file. One file holds the whole change, so it is read in one place, top to bottom.
+func writeChanges(ctx context.Context, root string) (string, error) {
+	git := func(args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output() //nolint:gosec // git with fixed arguments and paths from git
+	}
+	gitDir, err := git("rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", errNotRepo
+	}
+	// Git's own diff, never a configured external driver or text conversion: the file shows the change as it is.
+	plain := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
+	// Against HEAD; a repository with no commit yet has none, and then what is staged is the change.
+	base := "--cached"
+	if _, err := git("rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		base = "HEAD"
+	}
+	diff, err := git(append(slices.Clone(plain), base)...)
+	if err != nil {
+		return "", fmt.Errorf("reading the changes: %w", err)
+	}
+	untracked, err := git("ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", fmt.Errorf("listing new files: %w", err)
+	}
+	var skipped []string
+	shown := 0
+	for _, f := range strings.Split(strings.TrimRight(string(untracked), "\x00"), "\x00") {
+		if f == "" {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(root, f)); shown >= maxNewFiles || err != nil || info.Size() > maxNewFileSize {
+			skipped = append(skipped, f)
+			continue
+		}
+		shown++
+		// --no-index exits 1 when the files differ, which a new file always does.
+		out, _ := git(append(slices.Clone(plain), "--no-index", "--", os.DevNull, f)...) //nolint:errcheck // exit 1 is the diff
+		diff = append(diff, out...)
+	}
+	if len(skipped) > 0 {
+		diff = append(diff, fmt.Sprintf("\n# %d new file(s) too many or too large to show here:\n# %s\n", len(skipped), strings.Join(skipped, "\n# "))...)
+	}
+	if len(strings.TrimSpace(string(diff))) == 0 {
+		return "", errNoChanges
+	}
+	path := filepath.Join(strings.TrimSpace(string(gitDir)), "codeforge", "changes.diff")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:mnd // private
+		return "", fmt.Errorf("writing the changes: %w", err)
+	}
+	if err := fsutil.AtomicWriteFile(path, diff, idePerm); err != nil {
+		return "", fmt.Errorf("writing the changes: %w", err)
+	}
+	return path, nil
 }

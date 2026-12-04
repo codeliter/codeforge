@@ -74,6 +74,11 @@ func Run(ctx context.Context, args []string) error {
 		return runCompletion(os.Stdout, args[1:])
 	}
 
+	// "model" is "models": the singular reads naturally in `codeforge model set review.model …`.
+	if first(args) == "model" {
+		args = append([]string{"models"}, args[1:]...)
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("finding home dir: %w", err)

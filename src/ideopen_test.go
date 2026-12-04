@@ -2,6 +2,7 @@ package src
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,6 +83,67 @@ func TestFindIDEs_OnLinuxAndWindows(t *testing.T) {
 	require.Equal(t, []string{"vscode"}, ids(found))
 	require.Equal(t, local, found[0].Launcher)
 	require.Equal(t, []string{"running now"}, found[0].Why, "tasklist's Code.exe is VS Code running")
+}
+
+func TestOpen_ChangesOpensTheWholeChangeAsOneDiff(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	require.NoError(t, os.MkdirAll(config.Dir(home), 0o700))
+	git := func(args ...string) {
+		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo, "-c", "user.email=e@e", "-c", "user.name=e"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git("init", "-q")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n"), 0o600))
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+	t.Chdir(repo)
+	var launched [][]string
+	old := launchIDE
+	launchIDE = func(_ string, args []string) error { launched = append(launched, args); return nil }
+	t.Cleanup(func() { launchIDE = old })
+	env := fakeIDEEnv([]string{"zed"}, nil, "", "", "zed")
+
+	var out strings.Builder
+	require.ErrorIs(t, openWith(t.Context(), home, env, []string{"--changes"}, &out), errNoChanges)
+
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "b.go"), []byte("package a\n"), 0o600))
+	require.NoError(t, openWith(t.Context(), home, env, []string{"--changes"}, &out))
+	require.Len(t, launched, 2, "the project, then the one diff")
+	root, err := filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+	got, err := filepath.EvalSymlinks(launched[0][0])
+	require.NoError(t, err)
+	require.Equal(t, root, got)
+	diff, err := os.ReadFile(launched[1][0])
+	require.NoError(t, err)
+	require.Contains(t, string(diff), "+func A() {}", "the edited file")
+	require.Contains(t, string(diff), "b.go", "and the new one")
+	require.Contains(t, out.String(), "all its changes")
+}
+
+func TestOpen_ChangesWithoutACommitOrARepository(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	require.NoError(t, os.MkdirAll(config.Dir(home), 0o700))
+	t.Chdir(repo)
+	old := launchIDE
+	var launched [][]string
+	launchIDE = func(_ string, args []string) error { launched = append(launched, args); return nil }
+	t.Cleanup(func() { launchIDE = old })
+	env := fakeIDEEnv([]string{"zed"}, nil, "", "", "zed")
+	var out strings.Builder
+	require.ErrorIs(t, openWith(t.Context(), home, env, []string{"--changes"}, &out), errNotRepo)
+	require.ErrorIs(t, openWith(t.Context(), home, env, []string{"--changes", "a.go"}, &out), errOpenUsage, "paths are not mixed in")
+
+	out2, err := exec.CommandContext(t.Context(), "git", "-C", repo, "init", "-q").CombinedOutput()
+	require.NoError(t, err, string(out2))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "staged.go"), []byte("package a\n"), 0o600))
+	out2, err = exec.CommandContext(t.Context(), "git", "-C", repo, "add", "staged.go").CombinedOutput()
+	require.NoError(t, err, string(out2))
+	require.NoError(t, openWith(t.Context(), home, env, []string{"--changes"}, &out))
+	diff, err := os.ReadFile(launched[len(launched)-1][0])
+	require.NoError(t, err)
+	require.Contains(t, string(diff), "staged.go", "with no commit, the staged file is the change")
 }
 
 func TestIDEArgs_OpenEachFileAtItsLine(t *testing.T) {

@@ -224,6 +224,16 @@ func TestGateCommandApproved_OnlyThePickedCommandRuns(t *testing.T) {
 	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:12 the"), facts), "a shorter command inside the one shown")
 	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate accept a.go:1"), facts))
 
+	set := SessionFacts{LastQuestion: "Make Sonnet the reviewer? This runs: `codeforge models set review.model subscriptions/claude-sonnet-5-5`", LastAnswer: "codeforge models set review.model subscriptions/claude-sonnet-5-5"}
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set review.model subscriptions/claude-sonnet-5-5"), set))
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set model subscriptions/claude-sonnet-5-5"), set), "another role")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set"), SessionFacts{LastQuestion: "This runs: codeforge models set", LastAnswer: "codeforge models set"}), "the picker needs a person")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set review.model subscriptions/claude-sonnet-5-5"), SessionFacts{LastQuestion: set.LastQuestion, LastAnswer: "keep"}))
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge  models set review.model subscriptions/claude-sonnet-5-5"), SessionFacts{LastQuestion: set.LastQuestion, LastAnswer: " codeforge models  set review.model subscriptions/claude-sonnet-5-5 "}), "spacing is not the command")
+	require.True(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set review.model 'subscriptions/claude-sonnet-5-5'"), set), "quoting is not the command")
+	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge models set --global review.model subscriptions/claude-sonnet-5-5"), SessionFacts{LastQuestion: "This runs: `codeforge models set --global review.model subscriptions/claude-sonnet-5-5`", LastAnswer: "codeforge models set --global review.model subscriptions/claude-sonnet-5-5"}), "a flag")
+	require.True(t, SetsModels(shellCall(t, "shell", "codeforge model set")), "the picker is a model change too")
+
 	// One pick covers one run.
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	log := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"question":"Reset the gate? This runs: codeforge gate reset"}}` + "\n" +

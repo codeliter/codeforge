@@ -162,6 +162,29 @@ func TestHook_TheUserAcceptsAGateFindingByPickingIt(t *testing.T) {
 	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, "codeforge gate reset", "")), &stderr), "nothing asked")
 }
 
+func TestHook_TheAgentChangesAModelOnlyOnThePickedCommand(t *testing.T) {
+	t.Setenv("CODEFORGE_GUARD", "")
+	t.Setenv(modeEnv, modeChat)
+	t.Setenv(modeJudgeEnv, "")
+	t.Setenv(noAskEnv, "")
+	t.Setenv(respondEnv, "")
+	cmd := "codeforge models set review.model opencode-go/deepseek-v4-pro"
+	ask := func(answer string) string {
+		return `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"question":"Make DeepSeek the reviewer? This runs: ` + "`" + cmd + "`" + `"}}` + "\n" +
+			`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":"User selected: ` + answer + `"}}` + "\n"
+	}
+	for answer, want := range map[string]int{cmd: 0, "keep": hookExitBlock, "codeforge models set model opencode-go/deepseek-v4-pro": hookExitBlock} {
+		var stderr strings.Builder
+		require.Equal(t, want, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, cmd, ask(answer))), &stderr), answer)
+	}
+	var stderr strings.Builder
+	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, cmd, "")), &stderr))
+	require.Contains(t, stderr.String(), "ask_user")
+	t.Setenv("CODEFORGE_GUARD", "review")
+	stderr.Reset()
+	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, cmd, ask(cmd))), &stderr), "review mode never changes settings")
+}
+
 func TestHook_TheExpertFailsClosed(t *testing.T) {
 	t.Setenv("CODEFORGE_GUARD", "")
 	t.Setenv(modeEnv, modeWork)
