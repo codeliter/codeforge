@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -388,12 +389,12 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 		listIDEs(w, found)
 		return nil
 	}
+	var changed []changedFile
 	if changes {
-		diff, err := writeChanges(ctx, root)
-		if err != nil {
+		if changed, err = changedFiles(ctx, root); err != nil {
 			return err
 		}
-		places = []idePlace{{Path: diff}}
+		places = []idePlace{{Path: root}} // stands in until the IDE is known; the files are opened below
 	}
 	if len(places) == 0 {
 		return errOpenUsage
@@ -417,19 +418,12 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 		return errPickIDE
 	}
 	if changes {
-		// The project first, so the IDE's own changes view has them all; then the whole change as one diff.
-		if err := launchIDE(use.Launcher, []string{root}); err != nil {
-			return err
-		}
+		return openChanges(ctx, w, use, root, changed)
 	}
 	for _, a := range ideArgs(use.Kind, places) {
 		if err := launchIDE(use.Launcher, a); err != nil {
 			return err
 		}
-	}
-	if changes {
-		fmt.Fprintf(w, "Opened the project and all its changes (%s) in %s.\n", places[0].Path, use.Name)
-		return nil
 	}
 	fmt.Fprintf(w, "Opened %d file(s) in %s.\n", len(places), use.Name)
 	return nil
@@ -503,3 +497,162 @@ func writeChanges(ctx context.Context, root string) (string, error) {
 	}
 	return path, nil
 }
+
+// changedFile is one file of the uncommitted change: its path from the repository root and the first line it changes
+// (0 for a deleted file).
+type changedFile struct {
+	Path    string
+	Line    int
+	Deleted bool
+}
+
+var hunkStart = regexp.MustCompile(`(?m)^@@ -\d+(?:,\d+)? \+(\d+)`)
+
+// changedFiles lists every uncommitted change in the checkout at root, new files included, in path order.
+func changedFiles(ctx context.Context, root string) ([]changedFile, error) {
+	git := func(args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...).Output() //nolint:gosec // git with fixed arguments and paths from git
+	}
+	if _, err := git("rev-parse", "--absolute-git-dir"); err != nil {
+		return nil, errNotRepo
+	}
+	base := "--cached" // no commit yet: what is staged is the change
+	if _, err := git("rev-parse", "--verify", "--quiet", "HEAD"); err == nil {
+		base = "HEAD"
+	}
+	names, err := git("diff", "--name-status", "--no-renames", "-z", base)
+	if err != nil {
+		return nil, fmt.Errorf("reading the changes: %w", err)
+	}
+	var out []changedFile
+	fields := strings.Split(strings.TrimRight(string(names), "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		f := changedFile{Path: fields[i+1], Deleted: fields[i] == "D"}
+		if !f.Deleted {
+			hunks, _ := git("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base, "--", f.Path) //nolint:errcheck // a file with no readable hunk opens at its top
+			if m := hunkStart.FindSubmatch(hunks); m != nil {
+				f.Line, _ = strconv.Atoi(string(m[1])) //nolint:errcheck // digits by the pattern
+			}
+		}
+		out = append(out, f)
+	}
+	untracked, err := git("ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("listing new files: %w", err)
+	}
+	for _, p := range strings.Split(strings.TrimRight(string(untracked), "\x00"), "\x00") {
+		if p != "" {
+			out = append(out, changedFile{Path: p, Line: 1})
+		}
+	}
+	if len(out) == 0 {
+		return nil, errNoChanges
+	}
+	slices.SortFunc(out, func(a, b changedFile) int { return strings.Compare(a.Path, b.Path) })
+	return out, nil
+}
+
+// writeSides writes the change as two folders under the git directory, for an IDE to compare: before holds each
+// changed file as it was (HEAD; a new file is missing there), read-only; after links each one to the file itself (a
+// deleted file is missing there), so an edit made in the diff lands in the real file.
+func writeSides(ctx context.Context, root string, files []changedFile) (before, after string, err error) {
+	gitDir, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--absolute-git-dir").Output()
+	if err != nil {
+		return "", "", errNotRepo
+	}
+	base := filepath.Join(strings.TrimSpace(string(gitDir)), "codeforge", "changes")
+	if err := os.RemoveAll(base); err != nil {
+		return "", "", fmt.Errorf("clearing %s: %w", base, err)
+	}
+	before, after = filepath.Join(base, "before"), filepath.Join(base, "after")
+	for _, d := range []string{before, after} {
+		if err := os.MkdirAll(d, 0o700); err != nil { //nolint:mnd // private
+			return "", "", fmt.Errorf("writing %s: %w", d, err)
+		}
+	}
+	for _, f := range files {
+		rel := filepath.FromSlash(f.Path)
+		if old, err := exec.CommandContext(ctx, "git", "-C", root, "show", "HEAD:"+f.Path).Output(); err == nil { //nolint:gosec // a path from git
+			p := filepath.Join(before, rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil { //nolint:mnd // private
+				return "", "", fmt.Errorf("writing the old %s: %w", f.Path, err)
+			}
+			if err := os.WriteFile(p, old, 0o400); err != nil { //nolint:mnd // read-only: the old side is not to be edited
+				return "", "", fmt.Errorf("writing the old %s: %w", f.Path, err)
+			}
+		}
+		if f.Deleted {
+			continue
+		}
+		p := filepath.Join(after, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil { //nolint:mnd // private
+			return "", "", fmt.Errorf("linking %s: %w", f.Path, err)
+		}
+		if err := os.Symlink(filepath.Join(root, rel), p); err != nil {
+			return "", "", fmt.Errorf("linking %s: %w", f.Path, err)
+		}
+	}
+	return before, after, nil
+}
+
+// openChanges shows the whole change in the IDE's own diff view, before on the left and the files themselves on the
+// right, where they can still be edited:
+//   - JetBrains compares the two folders in one window that lists every changed file, each opened side by side;
+//   - VS Code and its kin open the project, then a diff tab per file, up to maxDiffTabs;
+//   - an IDE without a diff view, and the files past that, get each file at its first change.
+func openChanges(ctx context.Context, w io.Writer, use *foundIDE, root string, files []changedFile) error {
+	before, after, err := writeSides(ctx, root, files)
+	if err != nil {
+		return err
+	}
+	if use.Kind == ideJetBrains {
+		// No project launch first: an IDE showing another project would stop to ask where to open it.
+		if err := launchIDE(use.Launcher, []string{"diff", before, after}); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Opened the %d changed file(s) in %s's diff view: each one side by side, before and after.\n", len(files), use.Name)
+		return nil
+	}
+	if err := launchIDE(use.Launcher, []string{root}); err != nil {
+		return err
+	}
+	var atLine []idePlace
+	tabs := 0
+	for _, f := range files {
+		rel := filepath.FromSlash(f.Path)
+		file := filepath.Join(root, rel)
+		if use.Kind == ideGoto && tabs < maxDiffTabs {
+			left, right := filepath.Join(before, rel), file
+			if f.Deleted {
+				right = os.DevNull // empty, as the file now is
+			}
+			if err := launchIDE(use.Launcher, []string{"--diff", left, right}); err != nil {
+				return err
+			}
+			tabs++
+			continue
+		}
+		if !f.Deleted {
+			atLine = append(atLine, idePlace{Path: file, Line: f.Line})
+		}
+	}
+	if len(atLine) > 0 {
+		for _, a := range ideArgs(use.Kind, atLine) {
+			if err := launchIDE(use.Launcher, a); err != nil {
+				return err
+			}
+		}
+	}
+	switch {
+	case tabs == len(files):
+		fmt.Fprintf(w, "Opened the project and %d changed file(s) side by side in %s.\n", tabs, use.Name)
+	case tabs > 0:
+		fmt.Fprintf(w, "Opened the project, %d changed file(s) side by side and %d more at their first change in %s.\n", tabs, len(atLine), use.Name)
+	default:
+		fmt.Fprintf(w, "Opened the project and %d changed file(s) at their first change in %s.\n", len(atLine), use.Name)
+	}
+	return nil
+}
+
+// maxDiffTabs is how many diff tabs open in an IDE that opens one per file; the rest open at their first change.
+const maxDiffTabs = 20
