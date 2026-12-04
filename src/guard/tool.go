@@ -34,6 +34,11 @@ func CheckTool(in Input, readOnly bool) Result {
 	if readOnly && slices.Contains(editTools, in.Tool) {
 		return Result{Blocked: []Finding{{RuleReadOnly, in.Tool + " edits files"}}}
 	}
+	if readOnly {
+		if f := checkReadOnlyTool(in); len(f) > 0 {
+			return Result{Blocked: f}
+		}
+	}
 
 	var args map[string]any
 	if err := json.Unmarshal(in.Args, &args); err != nil {
@@ -159,6 +164,10 @@ func checkScript(code string, readOnly bool) Result {
 
 	nocomments := stripComments(code)
 	for _, c := range calls {
+		if readOnly && scriptChangesCheckout(nocomments, plain[c[2]:c[3]], c[1]) {
+			r.Blocked = append(r.Blocked, Finding{RuleReadOnly, "code_script runs the editor or a worktree action, which change files or checkouts"})
+			continue
+		}
 		if blocksHooks(nocomments, plain[c[2]:c[3]], c[1]) {
 			r.Blocked = append(r.Blocked, Finding{RuleSelf, "changing Empryo's hook settings can switch the guard off"})
 			continue
@@ -195,6 +204,11 @@ func scriptCommand(code, kind string, args int) (string, bool) {
 
 	name, ok := literalArg(code[args:])
 	if !ok {
+		return "", false
+	}
+	// run_tool can name any tool, by a name built at run time; Empryo refuses it inside a script anyway, so the
+	// guard refuses it too rather than read the nested call.
+	if name == "run_tool" {
 		return "", false
 	}
 	if !execTools[name] {
@@ -364,4 +378,49 @@ func literalArg(rest string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// worktreeReads only list the checkouts, so a review may run them.
+var worktreeReads = set("list")
+
+// scriptChangesCheckout reports, for a read-only session, an api.tool call to the editor or worktree. A script's
+// arguments are source, so a worktree list is refused too: the check fails closed. run_tool is refused in every
+// script by scriptCommand.
+func scriptChangesCheckout(code, kind string, args int) bool {
+	if kind != "tool" {
+		return false
+	}
+	name, ok := literalArg(code[args:])
+	switch {
+	case !ok:
+		return false // an unreadable name is refused as opaque below
+	case name == "editor" || name == "worktree":
+		return true
+	}
+	return false
+}
+
+// checkReadOnlyTool refuses, in a read-only session, Empryo tools that change files or the checkout without being an
+// edit tool: the embedded editor, which can write any file, and every worktree action but list (create, open, move,
+// remove and prune add, switch or delete checkouts). Called directly or through run_tool alike.
+func checkReadOnlyTool(in Input) []Finding {
+	name, args := in.Tool, map[string]any{}
+	_ = json.Unmarshal(in.Args, &args) //nolint:errcheck // unreadable arguments count as a write below
+	if name == "run_tool" {
+		name = str(args["name"])
+		nested, ok := args["args"].(map[string]any)
+		if !ok {
+			nested = map[string]any{}
+		}
+		args = nested
+	}
+	switch name {
+	case "editor":
+		return []Finding{{RuleReadOnly, "the editor can change files"}}
+	case "worktree":
+		if !worktreeReads[str(args["action"])] {
+			return []Finding{{RuleReadOnly, "worktree " + str(args["action"]) + " changes the checkouts"}}
+		}
+	}
+	return nil
 }

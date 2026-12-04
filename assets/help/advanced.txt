@@ -21,6 +21,8 @@ Setup:
                                      --for gives matching models (such as 'claude-*') their own provider order; --no-rules removes them
   provider clear [--project|--global]
                                      Remove the provider order
+  provider key PROVIDER              Save PROVIDER's API key in Empryo, from its variable (such as DEEPSEEK_API_KEY)
+                                     or a hidden prompt; never from the command line
   trust                              Approve this repository's persona
   trust --models                     Approve this repository's model configuration by content hash
 

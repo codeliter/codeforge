@@ -26,7 +26,9 @@ Everyday:
                                      provider order, models, Git, gh, your IDE and persona; Enter sets up what is left
   init [--yes]                       The setup checklist, then learn a local persona in this Git repo
   doctor                             Check setup, sign-in, models, persona and trust; shows what to do next
-  open --changes | PATH[:LINE]...    Open the whole uncommitted change as one diff, or files at a line, in your IDE;
+  open --changes [--print] | PATH[:LINE]...
+                                     Open the whole uncommitted change as one diff, or files at a line, in your IDE
+                                     (--print only writes the diff and prints its path);
                                      --list shows the IDEs found, best fit first,
                                      and --ide picks one and remembers it
   gate                               Review your branch: one reviewer for simple changes, the jury for

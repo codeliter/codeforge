@@ -370,12 +370,19 @@ func saveProviderKey(ctx context.Context, env setupEnv, bin, provider string) er
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(key)) == "" {
+	return setProviderKey(ctx, env.out, bin, provider, string(key))
+}
+
+// setProviderKey hands a key to Empryo, which stores it. Empryo takes the key only as an argument, so on this machine
+// it is in the process list for the moment the call takes, on every path: setup's prompt, provider key and the agent's
+// request_secret alike. It stays out of the chat, the shell history and any command the agent writes.
+func setProviderKey(ctx context.Context, out io.Writer, bin, provider, key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
 		return errNoKey
 	}
-	// Empryo takes the key only as an argument, so it is in the process list for the moment the call takes.
-	cmd := exec.CommandContext(ctx, bin, "--set-key", provider, strings.TrimSpace(string(key))) //nolint:gosec // Empryo's own binary, with the key the user typed
-	cmd.Stdout, cmd.Stderr = env.out, os.Stderr
+	cmd := exec.CommandContext(ctx, bin, "--set-key", provider, key) //nolint:gosec // Empryo's own binary, with the key the user gave
+	cmd.Stdout, cmd.Stderr = out, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("saving the key: %w", err)
 	}

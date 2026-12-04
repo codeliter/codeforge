@@ -23,7 +23,7 @@ import (
 // which one is running), and remembers the one the user picks.
 
 var (
-	errOpenUsage = errors.New("usage: codeforge open [--list] [--ide ID] [--changes | PATH[:LINE]...]")
+	errOpenUsage = errors.New("usage: codeforge open [--list] [--ide ID] [--changes [--print] | PATH[:LINE]...]")
 	errNoIDE     = errors.New("no IDE found on this machine")
 	errPickIDE   = errors.New("more than one IDE fits; pick one with --ide ID, which is remembered")
 )
@@ -338,7 +338,7 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 	if err != nil {
 		return fmt.Errorf("finding working directory: %w", err)
 	}
-	list, pick, changes := false, "", false
+	list, pick, changes, printOnly := false, "", false, false
 	var places []idePlace
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -346,6 +346,8 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 			list = true
 		case args[i] == "--changes":
 			changes = true
+		case args[i] == "--print":
+			printOnly = true
 		case args[i] == "--ide" && i+1 < len(args):
 			pick = args[i+1]
 			i++
@@ -362,9 +364,21 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 	if changes && len(places) > 0 {
 		return fmt.Errorf("%w: --changes opens the whole change; give it no paths", errOpenUsage)
 	}
+	if printOnly && !changes {
+		return fmt.Errorf("%w: --print goes with --changes", errOpenUsage)
+	}
 	root := dir
 	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
 		root = strings.TrimSpace(string(out))
+	}
+	if printOnly {
+		// The diff for a viewer of the caller's own, such as Empryo's editor: written, never opened here.
+		diff, err := writeChanges(ctx, root)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, diff)
+		return nil
 	}
 	found := findIDEs(env, root)
 	if len(found) == 0 {

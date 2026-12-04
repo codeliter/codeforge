@@ -55,7 +55,7 @@ var completionTree = []struct {
 		{"--persona", "Start from a described persona"}, {"--global", "Set the persona for every project"},
 	}},
 	{word{"doctor", "Check setup, sign-in, models, persona and trust"}, nil},
-	{word{"open", "Open the uncommitted change, or files at a line, in your IDE"}, []word{{"--changes", "Open the whole uncommitted change as one diff"}, {"--list", "List the IDEs found here, best fit first"}, {"--ide", "Use this IDE, and remember it"}}},
+	{word{"open", "Open the uncommitted change, or files at a line, in your IDE"}, []word{{"--changes", "Open the whole uncommitted change as one diff"}, {"--print", "With --changes: write the diff and print its path"}, {"--list", "List the IDEs found here, best fit first"}, {"--ide", "Use this IDE, and remember it"}}},
 	{word{"persona", "Show your persona and where it came from"}, []word{{"describe", "Show your persona and where it came from"}, {"update", "Relearn your persona from your history"}, {"revert", "Put back the persona the last update replaced"}, {"clear", "Remove your global persona, keeping a copy to revert to"}, {"share", "Put your persona for this repository into it, for your team"}, {"list", "List your private repository personas"}, {"forget", "Remove a private repository persona"}}},
 	{word{"sessions", "Pick a session of this directory and open it"}, []word{{"--all", "Every project's sessions"}, {"--list", "Print the sessions instead"}}},
 	{word{"models", "Choose, check and apply models"}, []word{

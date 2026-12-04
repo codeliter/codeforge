@@ -1,6 +1,7 @@
 package guard
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -86,6 +87,16 @@ func printsModels(args []string) bool {
 // printsProviders matches `codeforge provider` and `provider show`/`list`, which only print the order.
 func printsProviders(args []string) bool {
 	return len(args) == 0 || len(args) == 1 && (args[0] == "show" || args[0] == "list")
+}
+
+// providerName is how Empryo names a provider: lowercase, nothing a shell would expand.
+var providerName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+
+// savesProviderKey matches `codeforge provider key NAME`: it saves a key the user gave in their own private prompt
+// (request_secret's variable, or a hidden one), so the agent may run it outside review mode. The key never appears in
+// the command, and review mode still refuses it: it is no printing form.
+func savesProviderKey(args []string) bool {
+	return len(args) == 2 && args[0] == "key" && providerName.MatchString(args[1])
 }
 
 // readsLearning matches the read-only `codeforge learn` forms: list, propose, habits, proposals and rules. Anything else, unknown forms included, may write

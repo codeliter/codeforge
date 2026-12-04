@@ -192,6 +192,9 @@ func Run(ctx context.Context, args []string) error {
 			defer modelcatalog.ClearCache(home)
 		}
 		if args[0] != "models" {
+			if len(args) > 1 && args[1] == "key" {
+				return runProviderKey(ctx, home, bin, args[2:], os.Stdout)
+			}
 			return modelconfig.RunProvider(ctx, home, bin, args[1:], os.Stdout)
 		}
 		return modelconfig.RunModels(ctx, home, bin, args[1:])

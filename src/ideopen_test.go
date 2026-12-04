@@ -120,6 +120,16 @@ func TestOpen_ChangesOpensTheWholeChangeAsOneDiff(t *testing.T) {
 	require.Contains(t, string(diff), "+func A() {}", "the edited file")
 	require.Contains(t, string(diff), "b.go", "and the new one")
 	require.Contains(t, out.String(), "all its changes")
+
+	// --print writes the same diff and names it, opening nothing and needing no IDE.
+	launched = nil
+	var printed strings.Builder
+	require.NoError(t, openWith(t.Context(), home, fakeIDEEnv(nil, nil, "", "", ""), []string{"--changes", "--print"}, &printed))
+	require.Empty(t, launched)
+	written, err := os.ReadFile(strings.TrimSpace(printed.String()))
+	require.NoError(t, err)
+	require.Contains(t, string(written), "+func A() {}")
+	require.ErrorIs(t, openWith(t.Context(), home, env, []string{"--print", "a.go"}, &out), errOpenUsage)
 }
 
 func TestOpen_ChangesWithoutACommitOrARepository(t *testing.T) {

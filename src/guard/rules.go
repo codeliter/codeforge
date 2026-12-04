@@ -215,7 +215,7 @@ func classify(w []string, cwd string, expands bool) []Finding {
 		if HelpRequested(w[1:]) && !expandsArgs(w[1:]) {
 			return nil // help prints usage and changes nothing, on every command
 		}
-		if len(w) > 1 && (hasAny(w[1:2], "trust", "init", "repair", "reinit") || (w[1] == "models" || w[1] == "model") && !printsModels(w[2:]) || (w[1] == "provider" || w[1] == "providers") && !printsProviders(w[2:])) {
+		if len(w) > 1 && (hasAny(w[1:2], "trust", "init", "repair", "reinit") || (w[1] == "models" || w[1] == "model") && !printsModels(w[2:]) || (w[1] == "provider" || w[1] == "providers") && !printsProviders(w[2:]) && !savesProviderKey(w[2:])) {
 			return []Finding{{RuleSelf, "only you can change codeforge settings"}}
 		}
 		// Accepting a finding or resetting the run cap is the user's call on the agent's work; listing is reading.
