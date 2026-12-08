@@ -600,6 +600,12 @@ func SetsModels(in Input) bool {
 	return false
 }
 
-// UserPicked reports a codeforge command the user may let the agent run by picking it from a question: gate accept or
-// reset, or models set.
-func UserPicked(in Input) bool { return isGateDecision(in) }
+// UserPicked reports a call a pick could approve: one codeforge command that is the user's decision (see userDecision),
+// alone on the line and with nothing the shell would expand.
+func UserPicked(in Input) bool {
+	cmds := shellCommands(in)
+	if len(cmds) != 1 || userDecision(cmds[0]) == "" || expandsArgs(cmds[0]) {
+		return false
+	}
+	return !slices.ContainsFunc(cmds[0], func(a string) bool { return strings.ContainsAny(a, "$`*?[{~") })
+}
