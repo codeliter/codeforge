@@ -12,6 +12,13 @@ import (
 	"github.com/codeliter/codeforge/src/config"
 )
 
+// focused records the IDEs codeforge brought to the front; tests never focus a real app.
+var focused []string
+
+func init() { //nolint:gochecknoinits // keeps every test in the package off the real desktop
+	focusIDE = func(_ string, use *foundIDE) { focused = append(focused, use.ID) }
+}
+
 // fakeIDEEnv is a machine with the given launchers on PATH, apps installed and processes running.
 func fakeIDEEnv(onPath []string, apps []string, running, editor, chosen string) ideEnv {
 	files := map[string]bool{}
@@ -114,6 +121,7 @@ func TestOpen_ChangesOpensEachFileSideBySide(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(repo, "gone.go")))
 	require.NoError(t, openWith(t.Context(), home, webstorm, []string{"--changes"}, &out))
 	require.Len(t, launched, 1, "one diff window, and no project launch that could stop to ask where to open")
+	require.Equal(t, "webstorm", focused[len(focused)-1], "and the IDE comes to the front")
 	call := launched[0]
 	require.Equal(t, "diff", call[0], "JetBrains' own diff view, never a .diff file")
 	before, after := call[1], call[2]
