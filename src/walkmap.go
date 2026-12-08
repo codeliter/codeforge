@@ -5,7 +5,6 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/codeliter/codeforge/src/forms"
@@ -195,73 +194,10 @@ func wholeWord(name string) *regexp.Regexp {
 	return regexp.MustCompile(`(^|[^\p{L}\p{M}\p{N}_$])` + regexp.QuoteMeta(name) + `($|[^\p{L}\p{M}\p{N}_$])`)
 }
 
-// walkMapText draws the map as a tree: each stop that nothing uses at the margin, and under each stop the stops it
-// uses. A stop already drawn is named again and not opened again; stops with no link are listed last. It is "" when
-// no stop uses another, since there is then nothing to draw.
+// walkMapText draws the map of a tour as flows of what uses what, read by name; "" when no stop uses another.
 func walkMapText(stops []walkStop, nodes []mapNode, st codeStyle) string {
-	used := make([]bool, len(nodes))
-	links := 0
-	for _, n := range nodes {
-		for _, j := range n.Uses {
-			used[j] = true
-			links++
-		}
-	}
-	if links == 0 {
-		return ""
-	}
-	label := func(i int) string {
-		name := nodes[i].Name
-		if name == "" {
-			name = filepath.Base(stops[i].Path)
-		}
-		return st.paint(st.pal.accent, strconv.Itoa(i+1)) + " " + st.paint(st.pal.bold, name) + "  " + st.paint(st.pal.dim, walkPlace(stops[i]))
-	}
-	var b strings.Builder
-	drawn := make([]bool, len(nodes))
-	var draw func(i int, lead, under string)
-	draw = func(i int, lead, under string) {
-		again := drawn[i] && len(nodes[i].Uses) > 0
-		b.WriteString(lead + label(i))
-		if again {
-			b.WriteString(st.paint(st.pal.dim, "  (shown above)"))
-		}
-		b.WriteString("\n")
-		if drawn[i] {
-			return
-		}
-		drawn[i] = true
-		for k, j := range nodes[i].Uses {
-			branch, next := "├─▶ ", "│   "
-			if k == len(nodes[i].Uses)-1 {
-				branch, next = "└─▶ ", "    "
-			}
-			draw(j, under+st.paint(st.pal.dim, branch), under+st.paint(st.pal.dim, next))
-		}
-	}
-	// What nothing uses starts a tree; stops that only use each other have no such start, and the first of them is one.
-	for i, n := range nodes {
-		if !used[i] && len(n.Uses) > 0 {
-			draw(i, "", "")
-			b.WriteString("\n")
-		}
-	}
-	for i, n := range nodes {
-		if !drawn[i] && len(n.Uses) > 0 {
-			draw(i, "", "")
-			b.WriteString("\n")
-		}
-	}
-	var alone []string
-	for i := range nodes {
-		if !drawn[i] {
-			alone = append(alone, label(i))
-		}
-	}
-	if len(alone) > 0 {
-		b.WriteString(st.paint(st.pal.dim, "On their own") + "\n" + strings.Join(alone, "\n") + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
+	out, _ := flowMap(stops, nodes, "uses", st)
+	return out
 }
 
 // withMap adds the map to a tour's steps, after the overview and what to know first: where the reader sees the whole
@@ -272,7 +208,7 @@ func withMap(ctx context.Context, steps forms.Steps, stops []walkStop, r *codeRe
 		return steps
 	}
 	nodes, fromGenome := reviewMapNodes(ctx, stops, r)
-	tree, _ := reviewMapGraph(stops, nodes, st)
+	tree, _ := reviewMapGraph(stops, nodes, fromGenome, st)
 	if tree == "" {
 		return steps
 	}
@@ -292,7 +228,7 @@ func withMap(ctx context.Context, steps forms.Steps, stops []walkStop, r *codeRe
 // mapIntro says how a tour's map was read.
 func mapIntro(fromGenome bool) string {
 	if fromGenome {
-		return "How the changes connect. An arrow goes from code to the changed code it calls, from the Genome's call graph. Type a stop's number to read it."
+		return "How the changes connect, from the Genome's call graph. Type a stop's number to read it."
 	}
-	return "How the changes connect. An arrow goes from code to the changed code it uses, by name. Type a stop's number to read it."
+	return "How the changes connect, by the names each change uses. Type a stop's number to read it."
 }

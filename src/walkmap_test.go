@@ -30,8 +30,10 @@ func TestWalkMap_ShowsWhichChangedCodeUsesWhich(t *testing.T) {
 		"a stop is the declaration it sits in, and uses the stops whose names are written in it")
 
 	tree := walkMapText(stops, nodes, codeStyle{width: 100})
-	require.Equal(t, "1 Upload  upload.go:5\n├─▶ 2 retry  retry.go:7\n└─▶ 3 sendOnce  upload.go:9\n\n"+
-		"On their own\n4 README.md  README.md:3\n5 gone.go  gone.go:1", tree)
+	require.Contains(t, tree, "├─uses─▶ (2) retry")
+	require.Contains(t, tree, "└─uses─▶ (3) sendOnce")
+	require.Contains(t, tree, "On their own")
+	require.Contains(t, tree, "(4) README.md")
 
 	require.Empty(t, walkMapText(stops[1:], walkMap(stops[1:], read), codeStyle{}), "stops that do not use each other make no map")
 
@@ -39,7 +41,7 @@ func TestWalkMap_ShowsWhichChangedCodeUsesWhich(t *testing.T) {
 	loop := map[string]string{"a.go": "package p\n\nfunc ping() {\n\tpong()\n}\n\nfunc pong() {\n\tping()\n}\n"}
 	pair := []walkStop{{Path: "a.go", Line: 4}, {Path: "a.go", Line: 8}}
 	round := walkMapText(pair, walkMap(pair, func(f string) (string, bool) { c, ok := loop[f]; return c, ok }), codeStyle{})
-	require.Equal(t, "1 ping  a.go:4\n└─▶ 2 pong  a.go:8\n    └─▶ 1 ping  a.go:4  (shown above)", round)
+	require.Contains(t, round, "↺ back up this flow")
 
 	// A method is part of its class: the class does not use it.
 	class := map[string]string{"c.py": "class Queue:\n    def push(self, x):\n        self.items.append(x)\n\ndef fill(q):\n    q.push(1)\n"}
@@ -136,6 +138,6 @@ func TestWithMap_ComesAfterTheOverview(t *testing.T) {
 	steps := withMap(t.Context(), walkthroughSteps(w, st, nil, false), stops, r, st)
 	require.Equal(t, []string{"Overview", "Map", "1", "2"}, tabs(steps), "the whole before its parts; a stop's number still opens it")
 	require.Contains(t, steps.Items[1].Body, "(2) retry")
-	require.Contains(t, steps.Items[1].Body, "●", "drawn as a graph")
+	require.Contains(t, steps.Items[1].Body, "└─uses─▶ (2) retry", "drawn as a flow with labelled arrows")
 	require.Equal(t, []string{"Overview", "1", "2"}, tabs(withMap(t.Context(), walkthroughSteps(w, st, nil, false), stops, nil, st)), "no code to read, no map")
 }
