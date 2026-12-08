@@ -1,0 +1,254 @@
+//go:build eval
+
+package review
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Stability check: does the same review of the same change reach the same verdict every time?
+//
+//	CODEFORGE_EVAL_MODEL=provider/model go test -tags eval ./src/review -run TestEvalStability -v -timeout 30m
+//
+// Optional: CODEFORGE_EVAL_BIN (default empryo on PATH), CODEFORGE_EVAL_RUNS (default 5 runs per case).
+// It calls the real model, so it costs money. Every run is a fresh call with no verdict cache: a cached verdict would
+// make k runs one sample. Per case it reports the outcomes, whether they all agree (pass^k) and how far the blocking
+// findings overlap; in all, the share of cases that agree and recall, each with a 95% Wilson interval.
+
+// TestEvalLargeStability repeats the gate's jury on the large cases, each run fresh and uncached:
+//
+//	CODEFORGE_EVAL_MODEL=provider/model CODEFORGE_EVAL_JURORS=provider/model go test -tags eval ./src/review -run TestEvalLargeStability -v -timeout 90m
+//
+// Optional: CODEFORGE_EVAL_CASES, CODEFORGE_EVAL_RUNS (default 5), CODEFORGE_EVAL_BIN. Every large case holds bugs, so
+// the verdict alone says little; what matters is whether a run finds the same bugs as the last. A seeded defect is
+// steady when it is found in every run or in none, and flaky when only some runs find it: a flaky defect is a gate that
+// asks for a fix on one run and not on the next. It reports, never gates: the numbers are the baseline.
+func TestEvalLargeStability(t *testing.T) {
+	model := os.Getenv("CODEFORGE_EVAL_MODEL")
+	if model == "" {
+		t.Skip("set CODEFORGE_EVAL_MODEL=provider/model")
+	}
+	bin := cmpOr(os.Getenv("CODEFORGE_EVAL_BIN"), "empryo")
+	runs := 5
+	if v, err := strconv.Atoi(os.Getenv("CODEFORGE_EVAL_RUNS")); err == nil && v > 1 {
+		runs = v
+	}
+	models := []string{model}
+	if j := os.Getenv("CODEFORGE_EVAL_JURORS"); j != "" {
+		models = append(models, strings.Split(j, ",")...)
+	}
+	cases := largeCases
+	if only := os.Getenv("CODEFORGE_EVAL_CASES"); only != "" {
+		cases = slices.DeleteFunc(slices.Clone(cases), func(c largeCase) bool { return !slices.Contains(strings.Split(only, ","), c.name) })
+	}
+	tier := TierRisky
+	tier.Jury = false
+	tier = tier.Timed()
+
+	// arm is one way of reading a run: the jury's blocking list as it came, or after Settle.
+	type arm struct {
+		found, chances, spurious int
+		agreement                []float64
+		overlap                  []float64
+	}
+	var off, on arm
+	var settled Settlement
+	var mu sync.Mutex
+	var report strings.Builder
+	lost, leadsOnDefects, ran := 0, 0, 0
+	for _, c := range cases {
+		dir, defects, ok := buildLargeRepo(t, c)
+		if !ok {
+			continue
+		}
+		l, err := LoadLocal(t.Context(), dirRunner{dir: dir})
+		require.NoError(t, err)
+		brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
+
+		offB, onB, leads := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
+		done := make([]bool, runs)
+		var wg sync.WaitGroup
+		for i := range runs {
+			wg.Go(func() {
+				rs := make([]Reviewer, len(models))
+				for k, m := range models {
+					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: tier}
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
+				res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
+				cancel()
+				if jerr != nil {
+					t.Logf("%s run %d: %v", c.name, i, jerr)
+					return
+				}
+				// Settle edits the blocking list in place, so the jury's own list is copied first.
+				offB[i] = slices.Clone(res.Blocking)
+				sctx, scancel := context.WithTimeout(t.Context(), AgentLimit)
+				res, s := Settle(sctx, dir, brief, rs, res, JuryOptions{Now: time.Now()})
+				scancel()
+				onB[i], leads[i], done[i] = res.Blocking, res.Leads, true
+				mu.Lock()
+				settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		// A run without a verdict says nothing about agreement; counting it as an empty list would look like agreement.
+		keep := func(fs [][]Finding) [][]Finding {
+			var out [][]Finding
+			for i, f := range fs {
+				if done[i] {
+					out = append(out, f)
+				}
+			}
+			return out
+		}
+		offB, onB, leads = keep(offB), keep(onB), keep(leads)
+		n := len(offB)
+		if n < 2 {
+			fmt.Fprintf(&report, "\n%-16s fewer than two runs returned a verdict, case left out", c.name)
+			continue
+		}
+		ran++
+
+		hitsOff, hitsOn := make([]int, len(defects)), make([]int, len(defects))
+		for i := range n {
+			so, sn := ScoreBlocking(defects, offB[i]), ScoreBlocking(defects, onB[i])
+			off.found, on.found = off.found+len(so.Found), on.found+len(sn.Found)
+			off.chances, on.chances = off.chances+len(defects), on.chances+len(defects)
+			off.spurious, on.spurious = off.spurious+so.Spurious, on.spurious+sn.Spurious
+			lead := ScoreBlocking(defects, leads[i])
+			for k, d := range defects {
+				hitsOff[k] += boolInt(slices.Contains(so.Found, d.Name))
+				hitsOn[k] += boolInt(slices.Contains(sn.Found, d.Name))
+				lost += boolInt(slices.Contains(so.Found, d.Name) && !slices.Contains(sn.Found, d.Name))
+				leadsOnDefects += boolInt(!slices.Contains(sn.Found, d.Name) && slices.Contains(lead.Found, d.Name))
+			}
+		}
+		for k := range defects {
+			off.agreement = append(off.agreement, Agreement(hitsOff[k], n))
+			on.agreement = append(on.agreement, Agreement(hitsOn[k], n))
+		}
+		oo, no := FindingOverlap(offB), FindingOverlap(onB)
+		off.overlap, on.overlap = append(off.overlap, oo), append(on.overlap, no)
+		fmt.Fprintf(&report, "\n%-16s %d/%d runs  finding overlap %.2f -> %.2f  runs finding each defect off %v on %v", c.name, n, runs, oo, no, hitsOff, hitsOn)
+	}
+	if ran == 0 {
+		t.Log(report.String())
+		t.Skip("no case had two runs with a verdict")
+	}
+
+	// Paired: both arms read the same jury runs, so the only difference between them is Settle.
+	diffs := make([]float64, len(on.overlap))
+	wins, losses := 0, 0
+	for i := range diffs {
+		diffs[i] = on.overlap[i] - off.overlap[i]
+		wins, losses = wins+boolInt(diffs[i] > 0), losses+boolInt(diffs[i] < 0)
+	}
+	mean := func(xs []float64) float64 {
+		s := 0.0
+		for _, x := range xs {
+			s += x
+		}
+		return s / float64(max(len(xs), 1))
+	}
+	fmt.Fprintf(&report, "\nreviewers %v, %d runs a case, %d cases; settling found %d lone findings: kept %d, doubted %d, %d new leads",
+		models, runs, ran, settled.Lone, settled.Confirmed, settled.Doubted, settled.Added)
+	fmt.Fprintf(&report, "\nfinding overlap     off %.3f  on %.3f  better in %d, worse in %d cases; sign test p=%.4f, signed-rank p=%.4f (one-sided)",
+		mean(off.overlap), mean(on.overlap), wins, losses, SignTest(wins, losses), SignedRank(diffs))
+	fmt.Fprintf(&report, "\ndefect agreement    off %.3f  on %.3f  (share of run pairs that agree on each seeded defect)", mean(off.agreement), mean(on.agreement))
+	for _, a := range []struct {
+		name string
+		arm  arm
+	}{{"off", off}, {"on ", on}} {
+		lo, hi := Wilson(a.arm.found, a.arm.chances)
+		fmt.Fprintf(&report, "\nrecall %s %.3f (%d/%d, 95%% CI %.2f-%.2f)  other blockers %d", a.name, float64(a.arm.found)/float64(max(a.arm.chances, 1)), a.arm.found, a.arm.chances, lo, hi, a.arm.spurious)
+	}
+	fmt.Fprintf(&report, "\nseeded defects settling doubted: %d; seeded defects a lead found that blocking missed: %d", lost, leadsOnDefects)
+	t.Log(report.String())
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// minAgreement is the share of cases whose every run must reach the same verdict.
+const minAgreement = 0.9
+
+func TestEvalStability(t *testing.T) {
+	model := os.Getenv("CODEFORGE_EVAL_MODEL")
+	if model == "" {
+		t.Skip("set CODEFORGE_EVAL_MODEL=provider/model")
+	}
+	bin := os.Getenv("CODEFORGE_EVAL_BIN")
+	if bin == "" {
+		bin = "empryo"
+	}
+	runs := 5
+	if v, err := strconv.Atoi(os.Getenv("CODEFORGE_EVAL_RUNS")); err == nil && v > 1 {
+		runs = v
+	}
+
+	tier := TierStandard.Timed()
+	tier.Jury = false
+	var report strings.Builder
+	agreed, found, defects := 0, 0, 0
+	for _, c := range recallCases {
+		dir := buildRepo(t, c)
+		l, err := LoadLocal(t.Context(), dirRunner{dir: dir})
+		require.NoError(t, err)
+		brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
+
+		outcomes := make([]string, runs)
+		blocking := make([][]Finding, runs)
+		var wg sync.WaitGroup
+		for i := range runs {
+			wg.Go(func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+				defer cancel()
+				out, rerr := EmpryoReviewer{Bin: bin, Model: model, Dir: dir, Tier: tier}.Review(ctx, brief)
+				v, perr := ParseVerdict(out)
+				outcomes[i], blocking[i] = Outcome(v, perr), v.Blocking
+				if perr != nil {
+					t.Logf("%-24s run %d: no verdict (%v, %v)", c.name, i, rerr, perr)
+				}
+			})
+		}
+		wg.Wait()
+
+		for _, b := range blocking {
+			found += len(ScoreBlocking(c.defects, b).Found)
+			defects += len(c.defects)
+		}
+		same := Agree(outcomes)
+		if same {
+			agreed++
+		}
+		fmt.Fprintf(&report, "\n%-24s outcomes %v agree %v finding overlap %.2f", c.name, outcomes, same, FindingOverlap(blocking))
+	}
+
+	lo, hi := Wilson(agreed, len(recallCases))
+	fmt.Fprintf(&report, "\npass^%d %d/%d cases (95%% CI %.2f-%.2f)", runs, agreed, len(recallCases), lo, hi)
+	if defects > 0 {
+		// Runs of one case are not independent, so this interval is narrower than the truth; it is a floor on doubt.
+		rlo, rhi := Wilson(found, defects)
+		fmt.Fprintf(&report, "\nrecall %.2f (%d/%d, 95%% CI %.2f-%.2f)", float64(found)/float64(defects), found, defects, rlo, rhi)
+	}
+	t.Log(report.String())
+
+	require.GreaterOrEqual(t, float64(agreed)/float64(len(recallCases)), minAgreement,
+		"at least %.0f%% of cases must reach the same verdict on every run", minAgreement*100)
+}

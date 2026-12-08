@@ -2,6 +2,7 @@ package review
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,6 +47,14 @@ type JuryResult struct {
 	Blocking   []Finding
 	Unverified []Finding
 	Should     []Finding
+	// Doubted are lone blocking findings Settle moved off the blocking list: the other family's check rejected them and
+	// no second run found them.
+	Doubted []Finding
+	// Leads are blocking findings only Settle's second run raised. One more sample finds a missed bug now and then, but
+	// counting it would make the blocking list vary more from run to run, so it is shown and never blocks.
+	Leads []Finding
+	// Settled are Settle's own calls, cached by SaveVerdicts like the votes so a rerun settles the same way.
+	Settled []Vote
 }
 
 // WithTests marks a result whose changed packages were verified by running their tests.
@@ -143,6 +152,10 @@ func Jury(ctx context.Context, repo, brief string, reviewers []Reviewer, opts Ju
 		}
 	}
 
+	// Reviewers list findings in whatever order they wrote them; a fixed order makes the same verdicts read the same.
+	for _, fs := range [][]Finding{res.Blocking, res.Unverified, res.Should} {
+		slices.SortStableFunc(fs, compareFindings)
+	}
 	if ok < quorum(len(reviewers)) && res.Passed() {
 		return res, fmt.Errorf("%w: %d of %d", ErrNoQuorum, ok, len(reviewers))
 	}
@@ -166,13 +179,15 @@ func SaveVerdicts(res JuryResult, opts JuryOptions) {
 	if opts.Cache == nil || opts.CacheKey == nil {
 		return
 	}
-	for i, v := range res.Votes {
-		if v.Cached || v.Err != nil || v.Cancelled || v.Verdict.Verdict == "" {
-			continue
-		}
-		// A cache write failure only costs a re-review next time; it must not fail the gate.
-		if err := opts.Cache.Put(opts.CacheKey(v.Reviewer), v.Verdict, opts.Now); err != nil {
-			res.Votes[i].CacheErr = err
+	for _, votes := range [][]Vote{res.Votes, res.Settled} {
+		for i, v := range votes {
+			if v.Cached || v.Err != nil || v.Cancelled || v.Verdict.Verdict == "" {
+				continue
+			}
+			// A cache write failure only costs a re-review next time; it must not fail the gate.
+			if err := opts.Cache.Put(opts.CacheKey(v.Reviewer), v.Verdict, opts.Now); err != nil {
+				votes[i].CacheErr = err
+			}
 		}
 	}
 }
@@ -200,6 +215,10 @@ func hasGroundedBlock(repo string, v Verdict) bool {
 func quorum(n int) int {
 	const independent = 2
 	return min(n, independent)
+}
+
+func compareFindings(a, b Finding) int {
+	return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), strings.Compare(a.What, b.What))
 }
 
 // grounded rejects findings that point at files or lines that do not exist, a common reviewer hallucination.

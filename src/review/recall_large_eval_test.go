@@ -76,6 +76,48 @@ var largeCases = []largeCase{
 		mut("src/learn_habits.go", 382, "h.Passed >= minHabitPasses", "h.Passed > minHabitPasses", "habit needs one pass more than the minimum", "minHabitPasses", "one more pass", "minimum"),
 		mut("src/learn_habits.go", 388, "out = out[:maxHabits]", "out = out[:maxHabits-1]", "one habit too few kept", "maxHabits", "one fewer", "-1", "cap"),
 	}, nil},
+	{"commit-gate", "c034439~1", "c034439", []mutation{
+		mut("src/guard/commitgate.go", 72, "if endpoint && (slices.ContainsFunc(w, isBodyFlag) || sendsWrite(w)) {", "if endpoint || (slices.ContainsFunc(w, isBodyFlag) || sendsWrite(w)) {", "every gh api read counts as a post", "endpoint", "||", "read", "every call"),
+		mut("src/guard/commitgate.go", 100, "case (a == \"-X\" || a == \"--method\") && i+1 < len(w):", "case (a == \"-X\" || a == \"--method\") && i+1 <= len(w):", "method flag reads past the end", "i+1", "<=", "out of range", "panic"),
+		mut("src/guard/commitgate.go", 107, "if m != \"\" && !strings.EqualFold(m, \"GET\") {", "if m != \"\" && strings.EqualFold(m, \"GET\") {", "GET counted as a write", "GET", "EqualFold", "inverted", "write"),
+		mut("src/guard/commitgate.go", 138, "if w := commandWords(seg); len(w) > 0 && editsByCommand(w) {", "if w := commandWords(seg); len(w) > 1 && editsByCommand(w) {", "a one-word edit command is missed", "len(w) > 1", "one word", "single", "missed"),
+		mut("src/hookcmd.go", 47, "if !edit || headless {", "if !edit && headless {", "headless edits are gated and reads are not let through", "headless", "&&", "!edit"),
+	}, nil},
+	{"ticket-plan", "466a357~1", "466a357", []mutation{
+		mut("src/guard/commitgate.go", 126, "return len(answers) > 0 && answers[len(answers)-1] == AnswerPost", "return len(answers) > 0 && answers[0] == AnswerPost", "first answer read instead of the last", "answers[0]", "last answer", "first answer", "latest"),
+		mut("src/guard/commitgate.go", 191, "if !skipped && in.Tool == current[0].Tool && sameJSON(in.Args, current[0].Args) {", "if !skipped && in.Tool == current[0].Tool || sameJSON(in.Args, current[0].Args) {", "a call matches on its arguments alone", "||", "sameJSON", "precedence", "other tool"),
+		mut("src/guard/commitgate.go", 204, "return string(a) == string(b)", "return string(a) != string(b)", "unparsable arguments compare inverted", "!=", "invalid json", "inverted", "string(a)"),
+		mut("src/hookcmd.go", 40, "if handOffs > 1 {", "if handOffs > 2 {", "two expert hand-offs in one call allowed", "handOffs", "> 2", "two", "more than one"),
+		mut("src/hookcmd.go", 43, "if expert && (!ok || !facts.ExpertGranted) {", "if expert && (!ok && !facts.ExpertGranted) {", "an ungranted hand-off goes through", "ExpertGranted", "&&", "granted", "!ok"),
+	}, nil},
+	{"ci-coverage", "edd3fc1~1", "edd3fc1", []mutation{
+		mut("src/review/coverage.go", 49, "if !coverageCheck.MatchString(c.Name) || hasCoverage(out, c.Name) {", "if coverageCheck.MatchString(c.Name) || hasCoverage(out, c.Name) {", "coverage checks skipped and others kept", "MatchString", "inverted", "coverage check", "c.Name"),
+		mut("src/review/coverage.go", 67, "if seen[s.Context] || !coverageCheck.MatchString(s.Context) {", "if seen[s.Context] && !coverageCheck.MatchString(s.Context) {", "duplicate and unrelated statuses kept", "seen", "&&", "duplicate", "s.Context"),
+		mut("src/review/coverage.go", 73, "if strings.TrimSpace(s.Description) != \"\" && !hasCoverage(out, s.Context) {", "if strings.TrimSpace(s.Description) == \"\" && !hasCoverage(out, s.Context) {", "only empty statuses kept", "Description", "empty", "== \"\"", "inverted"),
+		mut("src/review/coverage.go", 79, "return out[:min(len(out), maxCoverageChecks)]", "return out[:max(len(out), maxCoverageChecks)]", "slicing past the end panics", "max(", "out of range", "panic", "maxCoverageChecks"),
+		mut("src/run.go", 95, "return a != \"--yes\" && a != \"-y\" })", "return a != \"--yes\" || a != \"-y\" })", "setup rejects --yes", "||", "--yes", "always true", "-y"),
+	}, nil},
+	{"ide-diff", "8cc26c2~1", "8cc26c2", []mutation{
+		mut("src/ideopen.go", 516, "if _, err := git(\"rev-parse\", \"--absolute-git-dir\"); err != nil {", "if _, err := git(\"rev-parse\", \"--absolute-git-dir\"); err == nil {", "every repository refused as not one", "err == nil", "errNotRepo", "inverted", "absolute-git-dir"),
+		mut("src/ideopen.go", 529, "for i := 0; i+1 < len(fields); i += 2 {", "for i := 0; i < len(fields); i += 2 {", "an odd field list reads past the end", "i+1", "out of range", "panic", "odd"),
+		mut("src/ideopen.go", 530, "Deleted: fields[i] == \"D\"}", "Deleted: fields[i] == \"A\"}", "added files marked deleted", "\"A\"", "deleted", "status", "added"),
+		mut("src/ideopen.go", 624, "if use.Kind == ideGoto && tabs < maxDiffTabs {", "if use.Kind == ideGoto && tabs <= maxDiffTabs {", "one diff tab more than the cap", "maxDiffTabs", "<=", "one more", "cap"),
+		mut("src/ideopen.go", 647, "case tabs == len(files):", "case tabs == len(files)-1:", "all opened reported with one missing", "len(files)-1", "one missing", "all", "-1"),
+	}, nil},
+	{"protect-sessions", "1b909dc~1", "1b909dc", []mutation{
+		mut("src/guard/protect.go", 166, "case hit == \"\" && (protectedPath(p, in.Cwd, home) || protectedAncestor(p, in.Cwd, home)):", "case hit == \"\" && (protectedPath(p, in.Cwd, home) && protectedAncestor(p, in.Cwd, home)):", "a protected path alone is not caught", "protectedAncestor", "&&", "protectedPath", "both"),
+		mut("src/guard/protect.go", 178, "if hit == \"\" || onlyReads(in) {", "if hit == \"\" && onlyReads(in) {", "protected reads refused and unprotected writes too", "onlyReads", "&&", "hit", "reads"),
+		mut("src/guard/protect.go", 205, "return len(CheckTool(bare, true).Blocked) == 0 && !scriptCall.MatchString(code) && !editWord.MatchString(code)", "return len(CheckTool(bare, true).Blocked) == 0 || !scriptCall.MatchString(code) && !editWord.MatchString(code)", "a script that edits counts as a read", "||", "editWord", "scriptCall", "precedence"),
+		mut("src/guard/protect.go", 249, "if strings.Contains(text, \".empryo/sessions\") || strings.Contains(text, \"session.jsonl\") {", "if strings.Contains(text, \".empryo/sessions\") && strings.Contains(text, \"session.jsonl\") {", "one session marker alone is not caught", "&&", "session.jsonl", ".empryo/sessions", "both"),
+		mut("src/guard/tool.go", 417, "if in.Tool == \"run_tool\" && slices.Contains(editTools, name) {", "if in.Tool != \"run_tool\" && slices.Contains(editTools, name) {", "edits through run_tool are missed", "!=", "run_tool", "inverted", "editTools"),
+	}, nil},
+	{"jira-ticket", "43ea462~1", "43ea462", []mutation{
+		mut("src/jiraticket.go", 94, "if f.Priority.Name != \"\" {", "if f.Priority.Name == \"\" {", "priority shown only when it is empty", "Priority", "== \"\"", "empty", "inverted"),
+		mut("src/jiraticket.go", 97, "if len(f.Labels) > 0 {", "if len(f.Labels) > 1 {", "a single label is dropped", "Labels", "> 1", "single label", "one label"),
+		mut("src/jiraticket.go", 109, "if len(text) > maxTicketText {", "if len(text) < maxTicketText {", "short tickets are cut and panic", "maxTicketText", "<", "panic", "out of range"),
+		mut("src/jiraticket.go", 119, "if json.Unmarshal(raw, &s) == nil {", "if json.Unmarshal(raw, &s) != nil {", "a plain-text description is lost", "Unmarshal", "!= nil", "inverted", "string description"),
+		mut("src/startcmd.go", 33, "if w.description == \"\" && w.details == \"\" {", "if w.description == \"\" || w.details == \"\" {", "a ticket without a description is refused", "||", "details", "description", "either"),
+	}, nil},
 }
 
 // buildLargeRepo makes the case's repository; it reports false when the case's commits are not in this clone, so one

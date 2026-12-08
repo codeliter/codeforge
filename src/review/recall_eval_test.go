@@ -21,7 +21,7 @@ import (
 //
 //	CODEFORGE_EVAL_MODEL=provider/model go test -tags eval ./src/review -run TestEvalRecall -v -timeout 30m
 //
-// Optional: CODEFORGE_EVAL_BIN (default empryo on PATH), CODEFORGE_EVAL_RUNS (default 2 runs per case and setup).
+// Optional: CODEFORGE_EVAL_BIN (default empryo on PATH), CODEFORGE_EVAL_RUNS (default 5 runs per case and setup).
 // It calls the real model, so it costs money. Each case is a tiny repository with a base commit and a head commit that
 // seeds known bugs (or none). The same briefs run twice: at the timed tier (what codeforge review uses) and at the full
 // tier with a generous clock. The bar is that the timed setup keeps at least recallFloor of the full setup's recall.
@@ -126,7 +126,8 @@ func TestEvalRecall(t *testing.T) {
 	if bin == "" {
 		bin = "empryo"
 	}
-	runs := 2
+	// Two runs could not tell a real loss of recall from one unlucky sample; five give an interval worth reading.
+	runs := 5
 	if v, err := strconv.Atoi(os.Getenv("CODEFORGE_EVAL_RUNS")); err == nil && v > 0 {
 		runs = v
 	}
@@ -175,8 +176,9 @@ func TestEvalRecall(t *testing.T) {
 	var report strings.Builder
 	for _, s := range setups {
 		a := totals[s.name]
-		fmt.Fprintf(&report, "\n%-5s recall %.2f (%d/%d) spurious %d no-verdict %d/%d mean %s",
-			s.name, a.recall(), a.found, a.defects, a.spurious, a.noVerdict, a.runs, (a.elapsed / time.Duration(max(a.runs, 1))).Round(time.Second))
+		lo, hi := Wilson(a.found, a.defects)
+		fmt.Fprintf(&report, "\n%-5s recall %.2f (%d/%d, 95%% CI %.2f-%.2f) spurious %d no-verdict %d/%d mean %s",
+			s.name, a.recall(), a.found, a.defects, lo, hi, a.spurious, a.noVerdict, a.runs, (a.elapsed / time.Duration(max(a.runs, 1))).Round(time.Second))
 	}
 	t.Log(report.String())
 

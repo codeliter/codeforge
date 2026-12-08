@@ -63,11 +63,18 @@ func WithBudget(prompt string, t Tier, left time.Duration) string {
 }
 
 // TimeNote tells a reviewer how long it has, so it can plan its steps and answer before the clock ends. What to read
-// and in what order to write is said once, by the step budget and the reviewer's own instructions.
+// and in what order to write is said once, by the step budget and the reviewer's own instructions. The time is rounded
+// down to timeNoteStep, so two runs of the same review send the same prompt instead of one that differs by a second.
 func TimeNote(left time.Duration) string {
+	if left >= timeNoteStep {
+		left = left.Truncate(timeNoteStep)
+	}
 	return fmt.Sprintf("Time limit: %d seconds of wall clock is a ceiling, not a target. Answer the moment you can support every finding; a run that exceeds the ceiling is killed with nothing saved.",
 		int(left/time.Second))
 }
+
+// timeNoteStep is how coarsely TimeNote states the time left. Rounding down keeps the note a true ceiling.
+const timeNoteStep = 15 * time.Second
 
 const (
 	// The small tiers leave room to read a file or two and still write the review: at 4 and 5 the reviewer often

@@ -119,7 +119,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	}
 
 	brief := review.PromptLocal(local, tier, nil) + note + review.Pack(ctx, review.ExecRunner{}, repo, packed, tier)
-	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, tier.Name, strconv.FormatBool(followUp))
+	// A cached verdict stands only for the same inputs: the brief the reviewer read, the limits it ran under and the
+	// engine that ran it. The model is keyed by the name asked for; Empryo does not yet report the snapshot it resolved.
+	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, tier.Name, strconv.FormatBool(followUp),
+		review.CacheKey(brief), fmt.Sprintf("%+v", timed), empryoVersion(ctx, bin))
 	opts := review.JuryOptions{
 		Cache:    &review.Cache{Dir: filepath.Join(config.Dir(home), "review-cache")},
 		CacheKey: func(model string) string { return review.CacheKey(tree, model, rubric) },
@@ -152,6 +155,18 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	}()
 
 	res, err := review.Jury(panelCtx, repo, brief, reviewers, opts)
+	if err == nil {
+		// Findings only one reviewer raised are settled with a second run and a check by the other family, on a fresh
+		// agent clock that still ends before the review's work deadline.
+		settleCtx, stopSettle := context.WithDeadline(ctx, review.AgentEnd(ctx))
+		var s review.Settlement
+		res, s = review.Settle(settleCtx, repo, brief, reviewers, res, opts)
+		stopSettle()
+		if s.Ran {
+			fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
+				s.Lone, s.Confirmed, s.Doubted, s.Added)
+		}
+	}
 	// Findings the user accepted as they are stay off the blocking list; the tests' findings are added after, so a
 	// failing test is never set aside.
 	var setAside []review.Finding
@@ -196,6 +211,9 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		if res.WithTests() {
 			for _, m := range models {
 				opts.Cache.Delete(opts.CacheKey(m))
+			}
+			for _, v := range res.Settled {
+				opts.Cache.Delete(opts.CacheKey(v.Reviewer))
 			}
 		}
 	}
@@ -323,6 +341,8 @@ func reportFindings(w io.Writer, repo string, res review.JuryResult, st codeStyl
 	}
 	section("Blocking", res.Blocking, true)
 	section("Should", res.Should, true)
+	section("Doubted (one reviewer raised it; another model's check rejected it and a second run did not find it)", res.Doubted, true)
+	section("Leads (only a second run found these; they do not block)", res.Leads, true)
 	section("Dropped (file or line does not exist)", res.Unverified, false)
 }
 
