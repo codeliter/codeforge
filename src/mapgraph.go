@@ -101,7 +101,7 @@ func flowMap(stops []walkStop, nodes []mapNode, verb string, st codeStyle) (stri
 		}
 	}
 
-	legend := "How to read it: A " + arrow + "B means A " + verb + " B. A flow starts at changed code that nothing else here " + verb + "."
+	legend := "A " + arrow + "B: A " + verb + " B. Each flow starts where nothing else " + verb + " in."
 	plain(dim(legend), wide(legend))
 	flows := 0
 	start := func(i int) {
@@ -146,9 +146,10 @@ func flowMap(stops []walkStop, nodes []mapNode, verb string, st codeStyle) (stri
 		}
 	}
 	column += 3 //nolint:mnd // the gap before the places
+	// A note after a place may run past the edge; the place itself decides.
 	aligned := true
 	for _, l := range lines {
-		if l.stop >= 0 && st.width > 0 && column+wide(l.place) > st.width {
+		if l.stop >= 0 && st.width > 0 && column+wide(walkPlace(stops[l.stop])) > st.width {
 			aligned = false
 		}
 	}

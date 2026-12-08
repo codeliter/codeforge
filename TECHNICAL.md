@@ -111,10 +111,12 @@ The review's Map reads the calls from Empryo's Genome when the review is of the 
 opened read-only, a finding is placed in the smallest function or type the index has around its line, and an edge is a
 call the index resolved from one such declaration (or a function inside it) to another. A file missing from the index
 or changed since it was indexed (its mtime differs), a missing or unreadable database, or a PR's head falls back to the
-match by name. The Map is drawn as a graph: a force-directed layout, settled from a circle so the same graph is laid
-out the same way, edges in braille with an arrow at the callee, vertices coloured by file. It falls back to the tree
-under 48 columns or when the names do not fit in 44 rows. Each vertex's dot and name, and each entry on its own, is a
-Target of the Map section (forms protocol 9): a click there puts the cursor on its finding.
+match by name. The Map is drawn as flows read top to bottom, under a one-line legend: each flow starts at changed code that no
+other changed code calls, and every arrow is labelled with its verb (`─calls─▶`, or `─uses─▶` for links found by
+name), with each stop's `file:line` in one column. Code already drawn is named with `↑ shown above` or `↑ see flow
+N` rather than opened again, a loop is marked `↺ back up this flow`, and code linked to none of the rest is listed
+last. Each stop's number and name is a Target of the Map section (forms protocol 9): a click there puts the cursor on
+its finding.
 
 Implementation: [explain.go](src/explain.go), [sessionscmd.go](src/sessionscmd.go), [walkmap.go](src/walkmap.go),
 [gatecode.go](src/gatecode.go), [genomemap.go](src/genomemap.go), [mapgraph.go](src/mapgraph.go).

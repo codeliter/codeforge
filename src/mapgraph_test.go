@@ -21,7 +21,7 @@ func TestReviewMapGraph_DrawsEachFlowWithLabelledArrows(t *testing.T) {
 		{Name: "genomeMap"}, {Name: "unrelated"}, {Name: "render", Uses: []int{3}},
 	}
 	out, targets := reviewMapGraph(graphStops("a.go", "a.go", "b.go", "b.go", "a.go", "c.go"), nodes, true, codeStyle{width: 100})
-	require.Equal(t, `How to read it: A ─calls─▶ B means A calls B. A flow starts at changed code that nothing else here calls.
+	require.Equal(t, `A ─calls─▶ B: A calls B. Each flow starts where nothing else calls in.
 
 Flow 1 · starts at (1)
 (1) enrichReview                    a.go:1
