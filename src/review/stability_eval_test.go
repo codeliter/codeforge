@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/codeliter/codeforge/src/effort"
 )
 
 // Stability check: does the same review of the same change reach the same verdict every time?
@@ -45,6 +47,11 @@ func TestEvalLargeStability(t *testing.T) {
 	if v, err := strconv.Atoi(os.Getenv("CODEFORGE_EVAL_RUNS")); err == nil && v > 1 {
 		runs = v
 	}
+	// CODEFORGE_EVAL_LIMIT (a Go duration) runs every reviewer on that clock, as review.time_limit does in the gate.
+	if d, err := time.ParseDuration(os.Getenv("CODEFORGE_EVAL_LIMIT")); err == nil && d > 0 {
+		defer SetAgentLimit(AgentLimit)
+		SetAgentLimit(d)
+	}
 	models := []string{model}
 	if j := os.Getenv("CODEFORGE_EVAL_JURORS"); j != "" {
 		models = append(models, strings.Split(j, ",")...)
@@ -70,6 +77,19 @@ func TestEvalLargeStability(t *testing.T) {
 	lost, leadsOnDefects, ran, unsettled := 0, 0, 0, 0
 	// outcomes counts how each reviewer's run in the jury ended, to tell why settling did not run.
 	outcomes := map[string]int{}
+	// spent adds up each model's calls and tokens, review and settling alike, to price a reviewer per gate run.
+	spent := map[string]*effort.Usage{}
+	sink := func(u effort.Usage) {
+		mu.Lock()
+		defer mu.Unlock()
+		s := spent[u.Model]
+		if s == nil {
+			s = &effort.Usage{Model: u.Model}
+			spent[u.Model] = s
+		}
+		s.Steps++
+		s.Input, s.CacheRead, s.CacheWrite, s.Output = s.Input+u.Input, s.CacheRead+u.CacheRead, s.CacheWrite+u.CacheWrite, s.Output+u.Output
+	}
 	for _, c := range cases {
 		dir, defects, ok := buildLargeRepo(t, c)
 		if !ok {
@@ -86,7 +106,7 @@ func TestEvalLargeStability(t *testing.T) {
 			wg.Go(func() {
 				rs := make([]Reviewer, len(models))
 				for k, m := range models {
-					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: tier}
+					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: tier, Sink: sink}
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
 				res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
@@ -188,6 +208,11 @@ func TestEvalLargeStability(t *testing.T) {
 	}
 	fmt.Fprintf(&report, "\nseeded defects settling doubted: %d; seeded defects a lead found that blocking missed: %d", lost, leadsOnDefects)
 	fmt.Fprintf(&report, "\nlone findings settling did not run on: %d", unsettled)
+	for _, m := range slices.Sorted(maps.Keys(spent)) {
+		s := spent[m]
+		fmt.Fprintf(&report, "\ntokens %-40s %d calls, per call: %d input + %d cache read + %d cache write + %d output", m, s.Steps,
+			s.Input/s.Steps, s.CacheRead/s.Steps, s.CacheWrite/s.Steps, s.Output/s.Steps)
+	}
 	keys := slices.Sorted(maps.Keys(outcomes))
 	for _, k := range keys {
 		fmt.Fprintf(&report, "\njuror run %-70s %d", k, outcomes[k])
@@ -204,6 +229,8 @@ func voteOutcome(v Vote) string {
 		return "no verdict"
 	case errors.Is(v.Err, context.DeadlineExceeded), v.Err != nil && strings.Contains(v.Err.Error(), "signal: killed"):
 		return "out of time"
+	case v.Err != nil && (strings.Contains(v.Err.Error(), "429") || strings.Contains(v.Err.Error(), "usage limit")):
+		return "rate limited"
 	case v.Err != nil:
 		msg := v.Err.Error()
 		return "error: " + msg[:min(len(msg), 50)]
