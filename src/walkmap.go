@@ -201,7 +201,7 @@ func walkMapText(stops []walkStop, nodes []mapNode, st codeStyle) string {
 }
 
 // withMap adds the map to a tour's steps, after the overview and what to know first: where the reader sees the whole
-// before its parts. It is drawn as the review's Map is, a graph of calls from the Genome where it can be trusted. A
+// before its parts. It is drawn as the review's Map is, as flows of calls from the Genome where it can be trusted. A
 // tour whose stops do not use each other gets none.
 func withMap(ctx context.Context, steps forms.Steps, stops []walkStop, r *codeReader, st codeStyle) forms.Steps {
 	if r == nil {

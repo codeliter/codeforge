@@ -30,10 +30,16 @@ func TestWalkMap_ShowsWhichChangedCodeUsesWhich(t *testing.T) {
 		"a stop is the declaration it sits in, and uses the stops whose names are written in it")
 
 	tree := walkMapText(stops, nodes, codeStyle{width: 100})
-	require.Contains(t, tree, "├─uses─▶ (2) retry")
-	require.Contains(t, tree, "└─uses─▶ (3) sendOnce")
-	require.Contains(t, tree, "On their own")
-	require.Contains(t, tree, "(4) README.md")
+	require.Equal(t, `A ─uses─▶ B: A uses B. Each flow starts where nothing else uses in.
+
+Flow 1 · starts at (1)
+(1) Upload              upload.go:5
+├─uses─▶ (2) retry      retry.go:7
+└─uses─▶ (3) sendOnce   upload.go:9
+
+On their own · linked to none of the rest
+(4) README.md           README.md:3
+(5) gone.go             gone.go:1`, tree)
 
 	require.Empty(t, walkMapText(stops[1:], walkMap(stops[1:], read), codeStyle{}), "stops that do not use each other make no map")
 
