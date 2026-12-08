@@ -185,6 +185,62 @@ func TestHook_TheAgentChangesAModelOnlyOnThePickedCommand(t *testing.T) {
 	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, cmd, ask(cmd))), &stderr), "review mode never changes settings")
 }
 
+func TestHook_WhatTheGuardTrustsIsNotTheAgentsToWrite(t *testing.T) {
+	t.Setenv("CODEFORGE_GUARD", "")
+	t.Setenv(modeEnv, modeWork)
+	t.Setenv(respondEnv, "")
+	run := func(noAsk, in string) (int, string, string) {
+		t.Setenv(noAskEnv, noAsk)
+		var stderr, out strings.Builder
+		old := hookOut
+		hookOut = &out
+		t.Cleanup(func() { hookOut = old })
+		code := runHook(t.Context(), t.TempDir(), strings.NewReader(in), &stderr)
+		return code, stderr.String(), out.String()
+	}
+	forge := `{"hook_event_name":"PreToolUse","tool_name":"shell","cwd":"/repo","tool_input":{"command":"echo x >> .empryo/sessions/s/session.jsonl"},"tool_paths":[".empryo/sessions/s/session.jsonl"]}`
+	code, stderr, _ := run("", forge)
+	require.Equal(t, hookExitBlock, code, "a forged answer is never written")
+	require.Contains(t, stderr, "Only Empryo writes it")
+
+	settings := `{"hook_event_name":"PreToolUse","tool_name":"edit_file","cwd":"/repo","tool_input":{"path":"~/.codeforge/config.yaml"},"tool_paths":["~/.codeforge/config.yaml"]}`
+	code, _, out := run("", settings)
+	require.Equal(t, 0, code)
+	require.Contains(t, out, `"permissionDecision":"ask"`, "the user approves a settings change in their own session")
+	code, _, _ = run("1", settings)
+	require.Equal(t, hookExitBlock, code, "nobody to approve it")
+
+	code, _, _ = run("1", `{"hook_event_name":"PreToolUse","tool_name":"shell","cwd":"/repo","tool_input":{"command":"go test ./..."},"tool_paths":["./..."]}`)
+	require.Equal(t, 0, code, "an ordinary headless call still passes")
+
+	t.Setenv("CODEFORGE_GUARD", "review")
+	code, _, _ = run("", `{"hook_event_name":"PreToolUse","tool_name":"run_tool","cwd":"/repo","tool_input":{"name":"edit_file","args":{"path":".empryo/sessions/s/session.jsonl"}}}`)
+	require.Equal(t, hookExitBlock, code, "review mode refuses it too, however it is spelled")
+}
+
+func TestHook_AnUnreadableTranscriptGrantsNothing(t *testing.T) {
+	t.Setenv("CODEFORGE_GUARD", "")
+	t.Setenv(noAskEnv, "")
+	t.Setenv(respondEnv, "")
+	t.Setenv(planAgreedEnv, "")
+	t.Setenv(noPlanEnv, "")
+	repo := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "gone", "session.jsonl")
+	call := func(tool, args string) string {
+		return `{"hook_event_name":"PreToolUse","tool_name":"` + tool + `","cwd":"` + repo + `","transcript_path":"` + missing + `","tool_input":` + args + `}`
+	}
+	for name, tc := range map[string]struct{ mode, in string }{
+		"a commit":              {modeWork, call("shell", `{"command":"git commit -m x"}`)},
+		"a push":                {modeWork, call("shell", `{"command":"git push"}`)},
+		"a ticket's first edit": {modeTicket, call("edit_file", `{"path":"a.go","oldString":"x","newString":"y"}`)},
+		"a model change":        {modeWork, call("shell", `{"command":"codeforge models set review.model a/b"}`)},
+	} {
+		t.Setenv(modeEnv, tc.mode)
+		var stderr strings.Builder
+		require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(tc.in), &stderr), name)
+	}
+}
+
 func TestHook_TheExpertFailsClosed(t *testing.T) {
 	t.Setenv("CODEFORGE_GUARD", "")
 	t.Setenv(modeEnv, modeWork)
