@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -52,9 +53,16 @@ func SetModelLimits(limits map[string]time.Duration) {
 }
 
 // LimitFor is the longest a reviewer running model may take.
+// LimitFor is the longest a reviewer running model may take. A limit set for a bare model name ("deepseek-v4-pro")
+// also covers that model on whichever provider it resolved to ("opencode-go/deepseek-v4-pro").
 func LimitFor(model string) time.Duration {
 	if d, ok := modelLimits[model]; ok {
 		return d
+	}
+	for name, d := range modelLimits {
+		if !strings.Contains(name, "/") && strings.HasSuffix(model, "/"+name) {
+			return d
+		}
 	}
 	return baseLimit
 }

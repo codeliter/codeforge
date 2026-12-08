@@ -142,13 +142,16 @@ func TestSettle_OneVerdictIsEnoughToSettle(t *testing.T) {
 func TestLimitFor(t *testing.T) {
 	t.Cleanup(func() { SetModelLimits(nil); SetAgentLimit(0) })
 	SetAgentLimit(3 * time.Minute)
-	SetModelLimits(map[string]time.Duration{"slow/model": 270 * time.Second})
+	SetModelLimits(map[string]time.Duration{"slow/model": 270 * time.Second, "bare-model": 4 * time.Minute})
 	tests := []struct {
 		model string
 		want  time.Duration
 	}{
 		{"slow/model", 270 * time.Second},
 		{"fast/model", 3 * time.Minute},
+		{"opencode-go/bare-model", 4 * time.Minute},
+		{"deepseek/bare-model", 4 * time.Minute},
+		{"bare-model-pro", 3 * time.Minute},
 	}
 	for _, tt := range tests {
 		require.Equal(t, tt.want, LimitFor(tt.model), tt.model)
