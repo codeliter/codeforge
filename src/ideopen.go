@@ -418,15 +418,39 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 		return errPickIDE
 	}
 	if changes {
-		return openChanges(ctx, w, use, root, changed)
+		if err := openChanges(ctx, w, use, root, changed); err != nil {
+			return err
+		}
+		focusIDE(env.goos, use)
+		return nil
 	}
 	for _, a := range ideArgs(use.Kind, places) {
 		if err := launchIDE(use.Launcher, a); err != nil {
 			return err
 		}
 	}
+	focusIDE(env.goos, use)
 	fmt.Fprintf(w, "Opened %d file(s) in %s.\n", len(places), use.Name)
 	return nil
+}
+
+// focusIDE brings the IDE to the front; tests replace it.
+// It brings the IDE to the front, so what it opened is in front of the user rather than behind the terminal: a
+// JetBrains launcher hands the files to the running IDE and leaves it in the background. It activates the app now, and
+// once more a moment later, after the IDE has opened its window. Best effort: a failure leaves the files open, only
+// not in front. Only macOS is handled; elsewhere the window manager decides.
+var focusIDE = func(goos string, use *foundIDE) {
+	if goos != "darwin" || use.App == "" {
+		return
+	}
+	app := strings.TrimSuffix(use.App, ".app")
+	if exec.Command("open", "-a", app).Run() != nil { //nolint:noctx,gosec // macOS's own open, with an IDE found on this machine
+		return
+	}
+	// Detached, so it runs after codeforge has exited; the app name is passed as an argument, never into the script.
+	later := exec.Command("/bin/sh", "-c", `sleep 2; open -a "$0"`, app) //nolint:noctx,gosec // as above
+	_ = later.Start()                                                    //nolint:errcheck // focusing again is a nicety
+	go later.Wait()                                                      //nolint:errcheck // reaped if codeforge is still running
 }
 
 // errNoChanges says there is nothing uncommitted to show; errNotRepo, that there is no checkout to show it from.
