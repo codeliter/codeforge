@@ -35,6 +35,23 @@ func (r EmpryoReviewer) Name() string {
 }
 
 func (r EmpryoReviewer) Review(ctx context.Context, brief string) (string, error) {
+	return r.run(ctx, brief+VerdictInstructions, func(out string) bool { _, err := ParseVerdict(out); return err == nil })
+}
+
+// Ask runs the same read-only juror on a prompt that wants no verdict, such as writing a test, and returns its answer.
+func (r EmpryoReviewer) Ask(ctx context.Context, prompt string) (string, error) {
+	return r.run(ctx, prompt, func(out string) bool { return strings.TrimSpace(out) != "" })
+}
+
+// run runs the juror on prompt. complete says whether an answer is whole, so a run that hit its step limit after
+// writing one is still an answer.
+func (r EmpryoReviewer) run(ctx context.Context, prompt string, complete func(string) bool) (string, error) {
+	// The panel runs to the longest model's limit; a model without a limit of its own stops at the usual one.
+	if l := LimitFor(r.Model); l < AgentLimit {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, l)
+		defer cancel()
+	}
 	args := []string{
 		"--headless", "--json", "--profile", "codeforge-gate", "--mode", "plan",
 		"--model", r.Model, "--effort", fitEffort(r.Tier.Effort, supportedEfforts(ctx, r.Bin, r.Model)), "--cwd", r.Dir,
@@ -47,7 +64,7 @@ func (r EmpryoReviewer) Review(ctx context.Context, brief string) (string, error
 	if d, ok := ctx.Deadline(); ok {
 		args = append(args, "--timeout", strconv.FormatInt(max(time.Until(d)-KillGrace, time.Second).Milliseconds(), 10))
 	}
-	prompt := brief + VerdictInstructions + stepBudget(r.Tier.MaxSteps)
+	prompt += stepBudget(r.Tier.MaxSteps)
 	if d, ok := ctx.Deadline(); ok {
 		prompt += "\n\n" + TimeNote(max(time.Until(d)-KillGrace, time.Second))
 	}
@@ -82,7 +99,7 @@ func (r EmpryoReviewer) Review(ctx context.Context, brief string) (string, error
 	if r.Sink != nil {
 		r.Sink(effort.UsageOf(r.Model, res))
 	}
-	if _, err := ParseVerdict(res.Output); err == nil {
+	if complete(res.Output) {
 		return res.Output, nil
 	}
 	if res.Error != "" {

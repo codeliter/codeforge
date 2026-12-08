@@ -34,11 +34,42 @@ const (
 
 // SetAgentLimit makes d the longest one reviewer runs, the review's whole clock growing with it; 0 keeps the default.
 // It is called once, before a review or gate starts its clock.
+// SetAgentLimit makes d the longest one reviewer runs, the review's whole clock growing with it; 0 keeps the default.
+// It is called once, before a review or gate starts its clock.
 func SetAgentLimit(d time.Duration) {
 	if d <= 0 {
 		d = DefaultAgentLimit
 	}
-	AgentLimit, HardLimit = d, d+setupAndReserve
+	baseLimit = d
+	resetClock()
+}
+
+// SetModelLimits gives named models a limit of their own. The review's clock grows to fit the longest, while every
+// other model keeps the limit SetAgentLimit set.
+func SetModelLimits(limits map[string]time.Duration) {
+	modelLimits = limits
+	resetClock()
+}
+
+// LimitFor is the longest a reviewer running model may take.
+func LimitFor(model string) time.Duration {
+	if d, ok := modelLimits[model]; ok {
+		return d
+	}
+	return baseLimit
+}
+
+var (
+	baseLimit   = DefaultAgentLimit
+	modelLimits map[string]time.Duration
+)
+
+func resetClock() {
+	AgentLimit = baseLimit
+	for _, d := range modelLimits {
+		AgentLimit = max(AgentLimit, d)
+	}
+	HardLimit = AgentLimit + setupAndReserve
 }
 
 type deadlineKey struct{}

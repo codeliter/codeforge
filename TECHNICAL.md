@@ -475,7 +475,9 @@ started while a Codeforge TUI is open shows Steel too, and a setting Empryo save
 and replacing the file can be lost.
 
 `review.time_limit` is the longest one reviewer or juror runs, from `1m` to `4m30s` (default `3m`;
-`CODEFORGE_REVIEW_TIME_LIMIT` overrides it). The whole review's clock is that plus 90 seconds for collecting the
+`CODEFORGE_REVIEW_TIME_LIMIT` overrides it). `review.time_limits` gives named models their own limit in the same
+bounds, for a slow second opinion such as `deepseek/deepseek-v4-pro: 4m30s`; the panel then runs to the longest one
+while every other reviewer keeps `review.time_limit`. The whole review's clock is that plus 90 seconds for collecting the
 change, the judges and the reserve. A slower reviewer needs more on a large change: in the large-diff eval Kimi K3.1
 Pro returned a review in few runs at 3m, 5 of 6 at 4m and every run at 5m.
 
@@ -491,6 +493,21 @@ After the reviewers answer, the gate runs the repository's own tests, whatever t
 package fails `go test`, the gate blocks on that failure and caches no verdict. This is deterministic, costs no model
 call, and exists because a reviewer that found a defect could file it as a non-blocking finding while still returning
 pass.
+
+A model finds a real bug on one run and misses it on the next, so the gate narrows what is left to chance in two steps
+after the jury ([settle.go](src/review/settle.go), [prove.go](src/review/prove.go)). Settling takes each blocking
+finding only one reviewer raised: one more fresh review and a check by another model family run side by side, and the
+finding stays blocking when either agrees or no usable answer comes back. One the check rejects and the second run did
+not find becomes Doubted, and what only the second run found becomes a Lead; neither blocks. Proving then takes up to
+four Leads and Doubted findings in Go files and has the first reviewer write a test for each that fails because of that
+bug. The gate runs each test, added through `go test -overlay` so no file is written, on the change and on the change's
+base exported with `git archive`. A test that fails on the change and passes on the base, or cannot build there because
+the code is new, proves a bug the change brings, and its finding blocks with the test named. A test that passes, does
+not compile, or fails on the base too proves nothing. Proof tests are code a model wrote, so they run under a Seatbelt
+profile with no network that can write only to the temporary directory and go's build cache, never the tree they test;
+without macOS `sandbox-exec` proving is off. Both steps cache their answers with the jury's verdicts, so a rerun on the
+same tree settles and proves the same way. `TestEvalLargeStability` measures them on the same jury runs: how far
+repeated runs' blocking findings overlap, and recall, for the jury alone, after settling and after proving.
 
 The interactive review's jury requirement is expressed in the brief and skill. The separate voluntary
 `codeforge gate` also has programmatic quorum, verdict parsing, cache, and finding-grounding checks.

@@ -70,6 +70,43 @@ func TestReviewTimeLimit(t *testing.T) {
 	require.Equal(t, "2m", Environment(Config{}).Review.TimeLimit)
 }
 
+func TestModelTimeLimits(t *testing.T) {
+	tests := []struct {
+		name   string
+		limits map[string]string
+		want   map[string]time.Duration
+		err    bool
+	}{
+		{"none", nil, map[string]time.Duration{}, false},
+		{"one slow model", map[string]string{"deepseek/deepseek-v4-pro": "4m30s"}, map[string]time.Duration{"deepseek/deepseek-v4-pro": 270 * time.Second}, false},
+		{"over the cap", map[string]string{"deepseek/deepseek-v4-pro": "5m"}, nil, true},
+		{"no duration", map[string]string{"deepseek/deepseek-v4-pro": "slow"}, nil, true},
+		{"no model", map[string]string{"--model": "4m"}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ReviewConfig{TimeLimits: tt.limits}.ModelTimeLimits()
+			if tt.err {
+				require.ErrorIs(t, err, ErrReviewTimeLimit)
+				require.ErrorIs(t, Validate(Config{Review: ReviewConfig{TimeLimits: tt.limits}}), ErrReviewTimeLimit)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.want, got)
+		})
+	}
+	merged := Merge(
+		Config{Review: ReviewConfig{TimeLimits: map[string]string{"a/x": "4m", "b/y": "2m"}}},
+		Config{Review: ReviewConfig{TimeLimits: map[string]string{"a/x": "4m30s"}}},
+	).Review.TimeLimits
+	require.Equal(t, map[string]string{"a/x": "4m30s", "b/y": "2m"}, merged, "a project's limit for a model wins; others stay")
+}
+
+func TestReviewTimeLimitEnvironment(t *testing.T) {
+	t.Setenv("CODEFORGE_REVIEW_TIME_LIMIT", "2m")
+	require.Equal(t, "2m", Environment(Config{}).Review.TimeLimit)
+}
+
 func TestLightModelCannotBeTheCoder(t *testing.T) {
 	require.ErrorIs(t, Validate(Config{Model: "a/code", Review: ReviewConfig{Model: "b/rev", Light: "a/code"}}), ErrLightIsCoder)
 	require.NoError(t, Validate(Config{Model: "a/code", Review: ReviewConfig{Model: "b/rev", Light: "c/cheap"}}))

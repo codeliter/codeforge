@@ -63,6 +63,8 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 		}
 	}
 	s := Settlement{Lone: len(lones)}
+	// The lists are edited below; the caller's slices must not change under it.
+	res.Blocking, res.Doubted, res.Leads = slices.Clone(res.Blocking), slices.Clone(res.Doubted), slices.Clone(res.Leads)
 	// One verdict is enough to settle: when the other reviewer gave none, every finding is lone, and the other family's
 	// check is the only second opinion they get.
 	if answered == 0 || len(lones) == 0 || len(reviewers) < 2 {

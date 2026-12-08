@@ -139,6 +139,26 @@ func TestSettle_OneVerdictIsEnoughToSettle(t *testing.T) {
 	require.False(t, res.Quorate(), "one verdict and a check still cannot pass")
 }
 
+func TestLimitFor(t *testing.T) {
+	t.Cleanup(func() { SetModelLimits(nil); SetAgentLimit(0) })
+	SetAgentLimit(3 * time.Minute)
+	SetModelLimits(map[string]time.Duration{"slow/model": 270 * time.Second})
+	tests := []struct {
+		model string
+		want  time.Duration
+	}{
+		{"slow/model", 270 * time.Second},
+		{"fast/model", 3 * time.Minute},
+	}
+	for _, tt := range tests {
+		require.Equal(t, tt.want, LimitFor(tt.model), tt.model)
+	}
+	require.Equal(t, 270*time.Second, AgentLimit, "the panel runs to the longest limit")
+	require.Equal(t, 270*time.Second+setupAndReserve, HardLimit)
+	SetModelLimits(nil)
+	require.Equal(t, 3*time.Minute, AgentLimit)
+}
+
 func TestSettle_SkipsWithoutTimeForARun(t *testing.T) {
 	var xr, xc, yr, yc int
 	reviewers := []Reviewer{

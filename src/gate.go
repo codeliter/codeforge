@@ -170,6 +170,16 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 			fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
 				s.Lone, s.Confirmed, s.Doubted, s.Added)
 		}
+		// Leads and doubted findings get a failing test asked for; one that fails on the change and not on its base
+		// blocks. The tests run in a sandbox with no network that cannot write to the repository.
+		proveCtx, stopProve := context.WithDeadline(ctx, review.WorkDeadline(ctx))
+		var pr review.Proof
+		res, pr = review.Prove(proveCtx, repo, local.Base, brief, reviewers[0], review.SandboxedGo(ctx), res, opts)
+		stopProve()
+		if pr.Ran {
+			fmt.Fprintf(w, "codeforge gate: asked for tests for %d unconfirmed findings; %d compiled and %d proved a bug the change brings\n",
+				pr.Tried, pr.Written, pr.Proven)
+		}
 	}
 	// Findings the user accepted as they are stay off the blocking list; the tests' findings are added after, so a
 	// failing test is never set aside.

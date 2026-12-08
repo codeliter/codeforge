@@ -21,8 +21,10 @@ func runMode(ctx context.Context, p prepared, args []string) error {
 		return err
 	}
 	// Validated with the rest of the configuration; a review or gate below starts its clock with it.
-	limit, _ := cfg.Review.ReviewTimeLimit() //nolint:errcheck // Load has refused an invalid limit
+	limit, _ := cfg.Review.ReviewTimeLimit()    //nolint:errcheck // Load has refused an invalid limit
+	perModel, _ := cfg.Review.ModelTimeLimits() //nolint:errcheck // Load has refused an invalid limit
 	review.SetAgentLimit(limit)
+	review.SetModelLimits(perModel)
 	// A person choosing a mode must never wait on subprocess preparation, and their thinking time is not review time:
 	// the picker runs first, and a review chosen there starts its clock at the choice.
 	picked := ""

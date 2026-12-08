@@ -52,6 +52,18 @@ func TestEvalLargeStability(t *testing.T) {
 		defer SetAgentLimit(AgentLimit)
 		SetAgentLimit(d)
 	}
+	// CODEFORGE_EVAL_MODEL_LIMITS (model=duration,...) gives named models their own clock, as review.time_limits does.
+	if spec := os.Getenv("CODEFORGE_EVAL_MODEL_LIMITS"); spec != "" {
+		limits := map[string]time.Duration{}
+		for pair := range strings.SplitSeq(spec, ",") {
+			m, v, _ := strings.Cut(pair, "=")
+			d, err := time.ParseDuration(v)
+			require.NoError(t, err, pair)
+			limits[m] = d
+		}
+		defer SetModelLimits(nil)
+		SetModelLimits(limits)
+	}
 	models := []string{model}
 	if j := os.Getenv("CODEFORGE_EVAL_JURORS"); j != "" {
 		models = append(models, strings.Split(j, ",")...)
@@ -70,8 +82,11 @@ func TestEvalLargeStability(t *testing.T) {
 		agreement                []float64
 		overlap                  []float64
 	}
-	var off, on arm
+	var off, on, tested arm
 	var settled Settlement
+	var proved Proof
+	provedDefects, provedOther := 0, 0
+	gorun := SandboxedGo(t.Context())
 	var mu sync.Mutex
 	var report strings.Builder
 	lost, leadsOnDefects, ran, unsettled := 0, 0, 0, 0
@@ -99,7 +114,7 @@ func TestEvalLargeStability(t *testing.T) {
 		require.NoError(t, err)
 		brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
 
-		offB, onB, leads := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
+		offB, onB, leads, testB := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
 		done := make([]bool, runs)
 		var wg sync.WaitGroup
 		for i := range runs {
@@ -125,8 +140,19 @@ func TestEvalLargeStability(t *testing.T) {
 				sctx, scancel := context.WithTimeout(t.Context(), AgentLimit)
 				res, s := Settle(sctx, dir, brief, rs, res, JuryOptions{Now: time.Now()})
 				scancel()
-				onB[i], leads[i], done[i] = res.Blocking, res.Leads, true
+				// Prove reads the settled result on its own clock, as the gate does after settling.
+				pctx, pcancel := context.WithTimeout(t.Context(), AgentLimit+2*proofTimeout)
+				pres, pr := Prove(pctx, dir, "main", brief, rs[0], gorun, res, JuryOptions{Now: time.Now()})
+				pcancel()
+				if pr.Answer != "" {
+					t.Logf("%s run %d: no proof test read from: %q", c.name, i, pr.Answer)
+				}
+				for _, pt := range pr.Tests {
+					t.Logf("%s run %d: proof %s %s head %s base %s: %q", c.name, i, pt.File, pt.Name, pt.Head, pt.Base, pt.Output)
+				}
+				onB[i], leads[i], testB[i], done[i] = res.Blocking, res.Leads, pres.Blocking, true
 				mu.Lock()
+				proved.Tried, proved.Written, proved.Proven = proved.Tried+pr.Tried, proved.Written+pr.Written, proved.Proven+pr.Proven
 				settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
 				if !s.Ran {
 					unsettled += s.Lone
@@ -145,7 +171,7 @@ func TestEvalLargeStability(t *testing.T) {
 			}
 			return out
 		}
-		offB, onB, leads = keep(offB), keep(onB), keep(leads)
+		offB, onB, leads, testB = keep(offB), keep(onB), keep(leads), keep(testB)
 		n := len(offB)
 		if n < 2 {
 			fmt.Fprintf(&report, "\n%-16s fewer than two runs returned a verdict, case left out", c.name)
@@ -153,9 +179,12 @@ func TestEvalLargeStability(t *testing.T) {
 		}
 		ran++
 
-		hitsOff, hitsOn := make([]int, len(defects)), make([]int, len(defects))
+		hitsOff, hitsOn, hitsTest := make([]int, len(defects)), make([]int, len(defects)), make([]int, len(defects))
 		for i := range n {
-			so, sn := ScoreBlocking(defects, offB[i]), ScoreBlocking(defects, onB[i])
+			so, sn, st := ScoreBlocking(defects, offB[i]), ScoreBlocking(defects, onB[i]), ScoreBlocking(defects, testB[i])
+			tested.found, tested.chances, tested.spurious = tested.found+len(st.Found), tested.chances+len(defects), tested.spurious+st.Spurious
+			provedDefects += len(st.Found) - len(sn.Found)
+			provedOther += st.Spurious - sn.Spurious
 			off.found, on.found = off.found+len(so.Found), on.found+len(sn.Found)
 			off.chances, on.chances = off.chances+len(defects), on.chances+len(defects)
 			off.spurious, on.spurious = off.spurious+so.Spurious, on.spurious+sn.Spurious
@@ -163,6 +192,7 @@ func TestEvalLargeStability(t *testing.T) {
 			for k, d := range defects {
 				hitsOff[k] += boolInt(slices.Contains(so.Found, d.Name))
 				hitsOn[k] += boolInt(slices.Contains(sn.Found, d.Name))
+				hitsTest[k] += boolInt(slices.Contains(st.Found, d.Name))
 				lost += boolInt(slices.Contains(so.Found, d.Name) && !slices.Contains(sn.Found, d.Name))
 				leadsOnDefects += boolInt(!slices.Contains(sn.Found, d.Name) && slices.Contains(lead.Found, d.Name))
 			}
@@ -170,10 +200,11 @@ func TestEvalLargeStability(t *testing.T) {
 		for k := range defects {
 			off.agreement = append(off.agreement, Agreement(hitsOff[k], n))
 			on.agreement = append(on.agreement, Agreement(hitsOn[k], n))
+			tested.agreement = append(tested.agreement, Agreement(hitsTest[k], n))
 		}
-		oo, no := FindingOverlap(offB), FindingOverlap(onB)
-		off.overlap, on.overlap = append(off.overlap, oo), append(on.overlap, no)
-		fmt.Fprintf(&report, "\n%-16s %d/%d runs  finding overlap %.2f -> %.2f  runs finding each defect off %v on %v", c.name, n, runs, oo, no, hitsOff, hitsOn)
+		oo, no, to := FindingOverlap(offB), FindingOverlap(onB), FindingOverlap(testB)
+		off.overlap, on.overlap, tested.overlap = append(off.overlap, oo), append(on.overlap, no), append(tested.overlap, to)
+		fmt.Fprintf(&report, "\n%-16s %d/%d runs  finding overlap %.2f -> %.2f -> %.2f  runs finding each defect off %v on %v tested %v", c.name, n, runs, oo, no, to, hitsOff, hitsOn, hitsTest)
 	}
 	if ran == 0 {
 		t.Log(report.String())
@@ -198,11 +229,21 @@ func TestEvalLargeStability(t *testing.T) {
 		models, runs, ran, settled.Lone, settled.Confirmed, settled.Doubted, settled.Added)
 	fmt.Fprintf(&report, "\nfinding overlap     off %.3f  on %.3f  better in %d, worse in %d cases; sign test p=%.4f, signed-rank p=%.4f (one-sided)",
 		mean(off.overlap), mean(on.overlap), wins, losses, SignTest(wins, losses), SignedRank(diffs))
-	fmt.Fprintf(&report, "\ndefect agreement    off %.3f  on %.3f  (share of run pairs that agree on each seeded defect)", mean(off.agreement), mean(on.agreement))
+	tdiffs := make([]float64, len(tested.overlap))
+	twins, tlosses := 0, 0
+	for i := range tdiffs {
+		tdiffs[i] = tested.overlap[i] - on.overlap[i]
+		twins, tlosses = twins+boolInt(tdiffs[i] > 0), tlosses+boolInt(tdiffs[i] < 0)
+	}
+	fmt.Fprintf(&report, "\nwith tests          on %.3f  tested %.3f  better in %d, worse in %d cases; sign test p=%.4f, signed-rank p=%.4f (one-sided)",
+		mean(on.overlap), mean(tested.overlap), twins, tlosses, SignTest(twins, tlosses), SignedRank(tdiffs))
+	fmt.Fprintf(&report, "\ndefect agreement    off %.3f  on %.3f  tested %.3f  (share of run pairs that agree on each seeded defect)", mean(off.agreement), mean(on.agreement), mean(tested.agreement))
+	fmt.Fprintf(&report, "\nproofs: tests asked for %d findings, %d compiled, %d proven; proven seeded defects %d, proven other blockers %d",
+		proved.Tried, proved.Written, proved.Proven, provedDefects, provedOther)
 	for _, a := range []struct {
 		name string
 		arm  arm
-	}{{"off", off}, {"on ", on}} {
+	}{{"off   ", off}, {"on    ", on}, {"tested", tested}} {
 		lo, hi := Wilson(a.arm.found, a.arm.chances)
 		fmt.Fprintf(&report, "\nrecall %s %.3f (%d/%d, 95%% CI %.2f-%.2f)  other blockers %d", a.name, float64(a.arm.found)/float64(max(a.arm.chances, 1)), a.arm.found, a.arm.chances, lo, hi, a.arm.spurious)
 	}

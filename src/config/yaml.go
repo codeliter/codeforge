@@ -159,6 +159,15 @@ func Merge(base, local Config) Config {
 	if local.Review.TimeLimit != "" {
 		base.Review.TimeLimit = local.Review.TimeLimit
 	}
+	// A project's limit for a model wins over the global one for the same model; other models keep theirs.
+	if len(local.Review.TimeLimits) > 0 {
+		limits := maps.Clone(base.Review.TimeLimits)
+		if limits == nil {
+			limits = map[string]string{}
+		}
+		maps.Copy(limits, local.Review.TimeLimits)
+		base.Review.TimeLimits = limits
+	}
 	if local.Review.SecondOpinion != nil {
 		base.Review.SecondOpinion = local.Review.SecondOpinion
 	}

@@ -48,6 +48,9 @@ type ReviewConfig struct {
 	// TimeLimit is the longest one reviewer or juror runs, as a Go duration ("4m"): longer lets a slow model finish a
 	// large change. Empty is review.DefaultAgentLimit; it is never more than MaxReviewTimeLimit.
 	TimeLimit string `json:"time_limit,omitempty" yaml:"time_limit,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
+	// TimeLimits gives named reviewer models a limit of their own, within the same bounds as TimeLimit: a slow
+	// second opinion can run to 4m30s while the others keep TimeLimit. Keyed by the model as configured.
+	TimeLimits map[string]string `json:"time_limits,omitempty" yaml:"time_limits,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
 }
 
 // The bounds of review.time_limit: below the least a reviewer needs to start and read a change, or above what keeps a
@@ -70,6 +73,24 @@ func (r ReviewConfig) ReviewTimeLimit() (time.Duration, error) {
 		return 0, fmt.Errorf("%w: %s is outside %s to %s", ErrReviewTimeLimit, d, MinReviewTimeLimit, MaxReviewTimeLimit)
 	}
 	return d, nil
+}
+
+// ModelTimeLimits is review.time_limits parsed: each named model's own reviewer time limit.
+func (r ReviewConfig) ModelTimeLimits() (map[string]time.Duration, error) {
+	out := make(map[string]time.Duration, len(r.TimeLimits))
+	for model, limit := range r.TimeLimits {
+		if !ValidModelReference(model) {
+			return nil, fmt.Errorf("%w: %q is no model reference", ErrReviewTimeLimit, model)
+		}
+		d, err := ReviewConfig{TimeLimit: limit}.ReviewTimeLimit()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", model, err)
+		}
+		if d > 0 {
+			out[model] = d
+		}
+	}
+	return out, nil
 }
 
 const (
@@ -182,6 +203,9 @@ func Validate(cfg Config) error {
 		return fmt.Errorf("%w (%s)", ErrLightIsCoder, cfg.Model)
 	}
 	if _, err := cfg.Review.ReviewTimeLimit(); err != nil {
+		return err
+	}
+	if _, err := cfg.Review.ModelTimeLimits(); err != nil {
 		return err
 	}
 	for _, p := range cfg.Review.SensitivePaths {
