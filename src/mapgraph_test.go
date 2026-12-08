@@ -15,72 +15,64 @@ func graphStops(files ...string) []walkStop {
 	return stops
 }
 
-// vertexAt finds the dot of the vertex named label: the row above its name, in its middle.
-func vertexAt(t *testing.T, lines []string, label string) (row, col int) {
-	t.Helper()
-	for r, l := range lines {
-		if at := strings.Index(l, label); at >= 0 {
-			at = len([]rune(l[:at]))
-			mid := at + len([]rune(label))/2
-			require.Positive(t, r, label)
-			above := []rune(lines[r-1])
-			require.Less(t, mid, len(above)+1, label)
-			require.Equal(t, '●', above[mid], "the dot of %s sits above the middle of its name", label)
-			return r - 1, mid
-		}
+func TestReviewMapGraph_DrawsEachFlowWithLabelledArrows(t *testing.T) {
+	nodes := []mapNode{
+		{Name: "enrichReview", Uses: []int{1, 2}}, {Name: "placeLink"}, {Name: "reviewMapNodes", Uses: []int{3}},
+		{Name: "genomeMap"}, {Name: "unrelated"}, {Name: "render", Uses: []int{3}},
 	}
-	t.Fatalf("no vertex %s in\n%s", label, strings.Join(lines, "\n"))
-	return 0, 0
-}
+	out, targets := reviewMapGraph(graphStops("a.go", "a.go", "b.go", "b.go", "a.go", "c.go"), nodes, true, codeStyle{width: 100})
+	require.Equal(t, `How to read it: A ─calls─▶ B means A calls B. A flow starts at changed code that nothing else here calls.
 
-func TestReviewMapGraph_DrawsVerticesAndTheCallsBetweenThem(t *testing.T) {
-	nodes := []mapNode{{Name: "enrichReview", Uses: []int{1, 2}}, {Name: "placeLink"}, {Name: "reviewMapNodes", Uses: []int{3}}, {Name: "genomeMap"}, {Name: "unrelated"}}
-	out, targets := reviewMapGraph(graphStops("a.go", "a.go", "b.go", "b.go", "a.go"), nodes, codeStyle{width: 90})
-	parts := strings.Split(out, "\n\n")
-	require.Len(t, parts, 3, "the legend, the graph and what stands alone")
-	require.Equal(t, "● a.go   ● b.go", parts[0], "a colour for each file")
+Flow 1 · starts at (1)
+(1) enrichReview                    a.go:1
+├─calls─▶ (2) placeLink             a.go:2
+└─calls─▶ (3) reviewMapNodes        b.go:3
+          └─calls─▶ (4) genomeMap   b.go:4
 
-	lines := strings.Split(parts[1], "\n")
-	for _, label := range []string{"(1) enrichReview", "(2) placeLink", "(3) reviewMapNodes", "(4) genomeMap"} {
-		vertexAt(t, lines, label)
-	}
-	for _, l := range lines {
-		require.LessOrEqual(t, len([]rune(l)), 90)
-	}
-	require.Regexp(t, "[\u2801-\u28ff]", parts[1], "the edges are drawn")
-	require.Equal(t, 3, strings.Count(parts[1], "→")+strings.Count(parts[1], "←")+strings.Count(parts[1], "↑")+strings.Count(parts[1], "↓")+
-		strings.Count(parts[1], "↗")+strings.Count(parts[1], "↖")+strings.Count(parts[1], "↘")+strings.Count(parts[1], "↙"), "an arrow on each call")
-	require.NotContains(t, parts[1], "unrelated", "code linked to nothing is not a vertex")
-	require.Equal(t, "On their own\n(5) unrelated  a.go:5", parts[2])
+Flow 2 · starts at (6)
+(6) render                          c.go:6
+└─calls─▶ (4) genomeMap             b.go:4  ↑ see flow 1
 
-	again, _ := reviewMapGraph(graphStops("a.go", "a.go", "b.go", "b.go", "a.go"), nodes, codeStyle{width: 90})
-	require.Equal(t, out, again, "the same graph is laid out the same way")
+On their own · linked to none of the rest
+(5) unrelated                       a.go:5`, out)
 
-	// Each stop can be clicked where it is drawn: a vertex on its dot and its name, and what stands alone on its name.
+	again, _ := reviewMapGraph(graphStops("a.go", "a.go", "b.go", "b.go", "a.go", "c.go"), nodes, true, codeStyle{width: 100})
+	require.Equal(t, out, again, "the same map every time")
+
+	// Each stop can be clicked where it is named.
 	body := strings.Split(out, "\n")
 	shown := map[int][]string{}
 	for _, p := range targets {
-		line := []rune(body[p.Line])
-		require.LessOrEqual(t, p.To, len(line))
-		shown[p.Stop] = append(shown[p.Stop], string(line[p.From:p.To]))
+		shown[p.Stop] = append(shown[p.Stop], string([]rune(body[p.Line])[p.From:p.To]))
 	}
 	require.Equal(t, map[int][]string{
-		0: {"●", "(1) enrichReview"}, 1: {"●", "(2) placeLink"}, 2: {"●", "(3) reviewMapNodes"}, 3: {"●", "(4) genomeMap"}, 4: {"(5) unrelated"},
+		0: {"(1) enrichReview"}, 1: {"(2) placeLink"}, 2: {"(3) reviewMapNodes"}, 3: {"(4) genomeMap", "(4) genomeMap"},
+		4: {"(5) unrelated"}, 5: {"(6) render"},
 	}, shown)
 }
 
-func TestReviewMapGraph_OneFileNeedsNoLegend(t *testing.T) {
-	out, _ := reviewMapGraph(graphStops("a.go", "a.go"), []mapNode{{Name: "run", Uses: []int{1}}, {Name: "helper"}}, codeStyle{width: 60})
-	require.NotContains(t, out, "a.go")
+func TestReviewMapGraph_ReadByNameSaysUses(t *testing.T) {
+	out, _ := reviewMapGraph(graphStops("a.go", "a.go"), []mapNode{{Name: "run", Uses: []int{1}}, {Name: "helper"}}, false, codeStyle{width: 80})
 	require.Contains(t, out, "(1) run")
-	require.Contains(t, out, "(2) helper")
+	require.Contains(t, out, "└─uses─▶ (2) helper")
+	require.NotContains(t, out, "calls")
 }
 
-func TestReviewMapGraph_FallsBackToTheTree(t *testing.T) {
-	nodes := []mapNode{{Name: "run", Uses: []int{1}}, {Name: "helper"}}
-	tree, targets := reviewMapGraph(graphStops("a.go", "a.go"), nodes, codeStyle{width: 30})
-	require.Equal(t, walkMapText(graphStops("a.go", "a.go"), nodes, codeStyle{width: 30}), tree, "too narrow for a graph")
-	require.Empty(t, targets, "the tree has nothing to click")
-	none, _ := reviewMapGraph(graphStops("a.go", "a.go"), []mapNode{{Name: "a"}, {Name: "b"}}, codeStyle{width: 90})
-	require.Empty(t, none, "nothing links")
+func TestReviewMapGraph_ALoopSaysSoAndStops(t *testing.T) {
+	out, _ := reviewMapGraph(graphStops("a.go", "a.go"), []mapNode{{Name: "ping", Uses: []int{1}}, {Name: "pong", Uses: []int{0}}}, true, codeStyle{width: 80})
+	require.Contains(t, out, "└─calls─▶ (2) pong")
+	require.Contains(t, out, "└─calls─▶ (1) ping", "the call back is drawn")
+	require.Contains(t, out, "↺ back up this flow", "and named a loop, not opened again")
+	require.Equal(t, 1, strings.Count(out, "Flow "), "one flow")
+}
+
+func TestReviewMapGraph_NarrowViewsDropTheColumn(t *testing.T) {
+	out, _ := reviewMapGraph(graphStops("a/very/long/path/to/a/file.go", "b.go"), []mapNode{{Name: "run", Uses: []int{1}}, {Name: "helper"}}, true, codeStyle{width: 30})
+	require.Contains(t, out, "(1) run  a/very/long/path/to/a/file.go:1", "the place follows the name")
+}
+
+func TestReviewMapGraph_NothingLinkedNoMap(t *testing.T) {
+	out, targets := reviewMapGraph(graphStops("a.go", "b.go"), []mapNode{{Name: "a"}, {Name: "b"}}, true, codeStyle{width: 80})
+	require.Empty(t, out)
+	require.Empty(t, targets)
 }

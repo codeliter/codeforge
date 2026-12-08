@@ -279,7 +279,7 @@ func enrichReview(ctx context.Context, a *forms.Accordion, text string, st codeS
 	if fromGenome {
 		summary = "which code with findings calls which, from the Genome's call graph; numbered as the findings below"
 	}
-	tree, places := reviewMapGraph(stops, nodes, body)
+	tree, places := reviewMapGraph(stops, nodes, fromGenome, body)
 	if tree == "" {
 		return
 	}
