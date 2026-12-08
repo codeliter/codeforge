@@ -30,7 +30,7 @@ type lone struct {
 
 // Settle makes a jury's blocking list less a matter of chance. A model misses a real bug on one run and finds it on
 // the next, and raises one that is not there now and then, so a finding only one reviewer raised is the jury's weakest
-// evidence. When the reviewers disagree, two things run side by side: one more fresh review by the first reviewer,
+// evidence, and so is every finding of a jury where only one reviewer returned a verdict. When the reviewers disagree, two things run side by side: one more fresh review by the first reviewer,
 // whose new findings are shown as leads that never block, and a check of each lone finding by a reviewer from another family than the one that
 // raised it, since a model favours its own output. A lone finding that the second run also found, or the check
 // confirmed, stays blocking; one the check rejected moves to Doubted. Without a usable answer, or without the time for
@@ -63,7 +63,9 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 		}
 	}
 	s := Settlement{Lone: len(lones)}
-	if answered < 2 || len(lones) == 0 || len(reviewers) < 2 {
+	// One verdict is enough to settle: when the other reviewer gave none, every finding is lone, and the other family's
+	// check is the only second opinion they get.
+	if answered == 0 || len(lones) == 0 || len(reviewers) < 2 {
 		return res, s
 	}
 	if d, ok := ctx.Deadline(); ok && time.Until(d) < 2*MinRun {

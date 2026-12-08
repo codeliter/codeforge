@@ -212,6 +212,18 @@ func hasGroundedBlock(repo string, v Verdict) bool {
 	return slices.ContainsFunc(v.Blocking, func(f Finding) bool { return grounded(repo, f) })
 }
 
+// Quorate reports whether enough reviewers returned a verdict for the result to pass. Jury checks it before a pass;
+// Settle can turn a block into a pass afterwards, so a caller that settles checks it again.
+func (r JuryResult) Quorate() bool {
+	ok := 0
+	for _, v := range r.Votes {
+		if v.Err == nil && !v.Cancelled && v.Verdict.Verdict != "" {
+			ok++
+		}
+	}
+	return ok >= quorum(len(r.Votes))
+}
+
 func quorum(n int) int {
 	const independent = 2
 	return min(n, independent)

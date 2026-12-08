@@ -106,6 +106,39 @@ func TestSettle_TheSecondRunAddsWhatBothMissed(t *testing.T) {
 	require.Contains(t, r.res.Leads[0].What, "x (second run): worse")
 }
 
+// lostReviewer returns no verdict for a review, like a juror that ran out of steps, but answers checks.
+type lostReviewer struct {
+	name   string
+	check  string
+	checks *int
+}
+
+func (l lostReviewer) Name() string { return l.name }
+
+func (l lostReviewer) Review(_ context.Context, brief string) (string, error) {
+	if strings.Contains(brief, confirmNote) {
+		*l.checks++
+		return l.check, nil
+	}
+	return "ran out of steps", nil
+}
+
+func TestSettle_OneVerdictIsEnoughToSettle(t *testing.T) {
+	var xr, xc, yc int
+	reviewers := []Reviewer{
+		settleReviewer{"x", []string{blockLine1, pass}, pass, &xr, &xc},
+		lostReviewer{"y", pass, &yc},
+	}
+	repo := repoWith(t)
+	res, err := Jury(t.Context(), repo, "brief", reviewers, JuryOptions{})
+	require.NoError(t, err, "a block stands without a quorum")
+	res, s := Settle(t.Context(), repo, "brief", reviewers, res, JuryOptions{})
+	require.Equal(t, Settlement{Ran: true, Lone: 1, Doubted: 1}, s)
+	require.Equal(t, 1, yc, "the reviewer that gave no verdict still checks the finding")
+	require.Empty(t, res.Blocking)
+	require.False(t, res.Quorate(), "one verdict and a check still cannot pass")
+}
+
 func TestSettle_SkipsWithoutTimeForARun(t *testing.T) {
 	var xr, xc, yr, yc int
 	reviewers := []Reviewer{

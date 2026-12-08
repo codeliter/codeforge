@@ -162,6 +162,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		var s review.Settlement
 		res, s = review.Settle(settleCtx, repo, brief, reviewers, res, opts)
 		stopSettle()
+		// Settling may doubt every finding of a jury where one reviewer gave no verdict; one verdict cannot pass the gate.
+		if res.Passed() && !res.Quorate() {
+			err = fmt.Errorf("%w after settling its findings", review.ErrNoQuorum)
+		}
 		if s.Ran {
 			fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
 				s.Lone, s.Confirmed, s.Doubted, s.Added)

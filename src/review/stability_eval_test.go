@@ -4,7 +4,9 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -65,7 +67,9 @@ func TestEvalLargeStability(t *testing.T) {
 	var settled Settlement
 	var mu sync.Mutex
 	var report strings.Builder
-	lost, leadsOnDefects, ran := 0, 0, 0
+	lost, leadsOnDefects, ran, unsettled := 0, 0, 0, 0
+	// outcomes counts how each reviewer's run in the jury ended, to tell why settling did not run.
+	outcomes := map[string]int{}
 	for _, c := range cases {
 		dir, defects, ok := buildLargeRepo(t, c)
 		if !ok {
@@ -87,6 +91,11 @@ func TestEvalLargeStability(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
 				res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
 				cancel()
+				mu.Lock()
+				for _, v := range res.Votes {
+					outcomes[v.Reviewer+": "+voteOutcome(v)]++
+				}
+				mu.Unlock()
 				if jerr != nil {
 					t.Logf("%s run %d: %v", c.name, i, jerr)
 					return
@@ -99,6 +108,9 @@ func TestEvalLargeStability(t *testing.T) {
 				onB[i], leads[i], done[i] = res.Blocking, res.Leads, true
 				mu.Lock()
 				settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
+				if !s.Ran {
+					unsettled += s.Lone
+				}
 				mu.Unlock()
 			})
 		}
@@ -175,7 +187,31 @@ func TestEvalLargeStability(t *testing.T) {
 		fmt.Fprintf(&report, "\nrecall %s %.3f (%d/%d, 95%% CI %.2f-%.2f)  other blockers %d", a.name, float64(a.arm.found)/float64(max(a.arm.chances, 1)), a.arm.found, a.arm.chances, lo, hi, a.arm.spurious)
 	}
 	fmt.Fprintf(&report, "\nseeded defects settling doubted: %d; seeded defects a lead found that blocking missed: %d", lost, leadsOnDefects)
+	fmt.Fprintf(&report, "\nlone findings settling did not run on: %d", unsettled)
+	keys := slices.Sorted(maps.Keys(outcomes))
+	for _, k := range keys {
+		fmt.Fprintf(&report, "\njuror run %-70s %d", k, outcomes[k])
+	}
 	t.Log(report.String())
+}
+
+// voteOutcome names how one juror's run ended, short enough to count: a verdict, or the kind of failure.
+func voteOutcome(v Vote) string {
+	switch {
+	case v.Cancelled:
+		return "cancelled"
+	case errors.Is(v.Err, ErrNoVerdict):
+		return "no verdict"
+	case errors.Is(v.Err, context.DeadlineExceeded), v.Err != nil && strings.Contains(v.Err.Error(), "signal: killed"):
+		return "out of time"
+	case v.Err != nil:
+		msg := v.Err.Error()
+		return "error: " + msg[:min(len(msg), 50)]
+	case v.Verdict.Verdict == "":
+		return "empty"
+	default:
+		return "verdict"
+	}
 }
 
 func boolInt(b bool) int {
