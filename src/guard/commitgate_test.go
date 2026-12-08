@@ -273,6 +273,14 @@ func TestGateCommandApproved_ThePickedValueIsTheCommand(t *testing.T) {
 	}
 }
 
+func TestUserPicked_OnlyWhatAPickCanApprove(t *testing.T) {
+	require.True(t, UserPicked(shellCall(t, "shell", "codeforge gate reset")))
+	require.True(t, UserPicked(shellCall(t, "shell", "codeforge learn forget R2")))
+	require.False(t, UserPicked(shellCall(t, "shell", "codeforge gate reset $X")))
+	require.False(t, UserPicked(shellCall(t, "shell", "codeforge gate reset && rm x")))
+	require.False(t, UserPicked(shellCall(t, "shell", "codeforge observe")))
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,
