@@ -241,6 +241,21 @@ func TestHook_AnUnreadableTranscriptGrantsNothing(t *testing.T) {
 	}
 }
 
+func TestHook_AGateResetRunsOnThePickedCommand(t *testing.T) {
+	t.Setenv("CODEFORGE_GUARD", "")
+	t.Setenv(modeEnv, modeWork)
+	t.Setenv(noAskEnv, "")
+	t.Setenv(respondEnv, "")
+	q := strings.Repeat("Why: the last three runs each found a new bypass, now fixed. ", 8) + "This runs: codeforge gate reset"
+	ask := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"question":"` + q[:400] + `… (+90 chars)","options":[{"label":"Reset the gate","value":"codeforge gate reset"}]}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":"User selected: codeforge gate reset"}}` + "\n"
+	var stderr strings.Builder
+	require.Equal(t, 0, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, "codeforge gate reset", ask)), &stderr), stderr.String())
+	stderr.Reset()
+	require.Equal(t, hookExitBlock, runHook(t.Context(), t.TempDir(), strings.NewReader(commitCall(t, "codeforge gate reset", "")), &stderr))
+	require.Contains(t, stderr.String(), "their pick is the approval", "a refusal says how to ask")
+}
+
 func TestHook_TheExpertFailsClosed(t *testing.T) {
 	t.Setenv("CODEFORGE_GUARD", "")
 	t.Setenv(modeEnv, modeWork)

@@ -231,6 +231,10 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 		// Accepting a gate finding or resetting the gate is the user's call: made by picking it from a question.
 		if facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in); ok && guard.GateCommandApproved(in, facts) {
 			d = guard.Decision{Allow: true}
+		} else if guard.UserPicked(in) {
+			d.Reason = "codeforge blocked this: the command is the user's decision, and they have not picked it. Ask with ask_user, " +
+				"the command named in the question's first sentence (\"This runs: `codeforge gate reset`\") and its option's value the exact command; " +
+				"their pick is the approval, so run exactly the picked command then. Each pick covers one run."
 		}
 	}
 	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
