@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -135,4 +136,123 @@ func protectedAncestor(p, cwd, home string) bool {
 		}
 	}
 	return false
+}
+
+// sessionLog reports a session's event log: Empryo's record of the user's answers, which the hooks trust.
+func sessionLog(p string) bool {
+	return strings.Contains(filepath.ToSlash(p), "/.empryo/sessions/")
+}
+
+// ProtectedWrite reports a call, in any mode, that would write what the guard trusts: a session's log, where the user's
+// answers are (transcript true), or codeforge's own state and the hook settings that keep the guard on. A shell or git
+// call that only reads them is not one; any other tool that names them is, so the check fails closed.
+func ProtectedWrite(in Input) (reason string, transcript bool) {
+	if slices.Contains(readTools, in.Tool) {
+		return "", false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	var hit string
+	for _, p := range in.Paths {
+		abs := expand(p, home)
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(in.Cwd, abs)
+		}
+		switch {
+		case sessionLog(filepath.Clean(abs)):
+			hit, transcript = p, true
+		case hit == "" && (protectedPath(p, in.Cwd, home) || protectedAncestor(p, in.Cwd, home)):
+			hit = p
+		}
+		if transcript {
+			break
+		}
+	}
+	// A path built at run time, or a call whose paths Empryo does not list (run_tool, a script), is judged by the places its text
+	// spells out.
+	if hit == "" && (in.Tool == "run_tool" || in.Tool == "code_script" || slices.ContainsFunc(in.Paths, builtAtRunTime) || hidesPaths(in)) {
+		hit, transcript = namedInCommand(in)
+	}
+	if hit == "" || onlyReads(in) {
+		return "", false
+	}
+	if transcript {
+		return "writes " + hit + ", the session's log of the user's answers", true
+	}
+	return "writes " + hit + ", which controls codeforge's settings or the guard itself", false
+}
+
+// onlyReads reports a shell or git call that changes nothing, by the same reading review mode applies.
+func onlyReads(in Input) bool {
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
+		return false
+	}
+	bare := in
+	bare.Paths = nil
+	switch {
+	case slices.Contains(shellTools, in.Tool), in.Tool == "Git" || in.Tool == "git":
+		return len(CheckTool(bare, true).Blocked) == 0
+	case in.Tool == "run_tool" && slices.Contains(shellTools, str(args["name"])):
+		return len(CheckTool(bare, true).Blocked) == 0
+	case in.Tool == "code_script":
+		// A script that only reads: no edit, no command, no tool call.
+		// Strings blanked, so no spelling of an edit (api . edit, a name built from strings) passes for a read: the word
+		// itself anywhere in the code makes it a write.
+		code := blankJS(str(args["code"]))
+		return len(CheckTool(bare, true).Blocked) == 0 && !scriptCall.MatchString(code) && !editWord.MatchString(code)
+	}
+	return false
+}
+
+var editWord = regexp.MustCompile(`\bedit\b`)
+
+// protectedMarkers are the places protectedPath guards, as a command spells them: codeforge's state, and the hook and
+// config files of every agent whose hooks could switch the guard off.
+var protectedMarkers = []string{".codeforge", "hooks.json", ".empryo/config.json", ".empryo/hooks", ".git/hooks", ".git/config",
+	".claude/", ".codex/", ".copilot/", ".github/hooks", "empryo/bin/gh"}
+
+// hiddenPathCommand matches a shell command whose files Empryo cannot list: an interpreter's code, a wrapped shell,
+// a substitution, or git told to work in another directory.
+var hiddenPathCommand = regexp.MustCompile(`\$\(|\x60|\b(sh|bash|zsh|dash|python3?|node|perl|ruby|deno|bun|osascript)\b|\beval\b|\s-C\s`)
+
+// hidesPaths reports a shell call whose destination may not be in tool_paths, so its text is read for protected places.
+func hidesPaths(in Input) bool {
+	if !slices.Contains(shellTools, in.Tool) {
+		return false
+	}
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
+		return true
+	}
+	return hiddenPathCommand.MatchString(str(args["command"]))
+}
+
+// builtAtRunTime reports a path the shell fills in when the command runs: a substitution, a variable or a glob. A
+// file whose own name holds ? or [ counts too; the check then fails closed only when the command names a protected place.
+func builtAtRunTime(p string) bool {
+	return strings.ContainsAny(p, "$`*?[")
+}
+
+// namedInCommand finds a protected place spelled out in a shell command or a script, for paths the command builds.
+func namedInCommand(in Input) (hit string, transcript bool) {
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
+		return "", false
+	}
+	text := str(args["command"]) + str(args["code"])
+	if in.Tool == "run_tool" {
+		text += string(in.Args) // the nested tool's own arguments: a command, a path, a script
+	}
+	if strings.Contains(text, ".empryo/sessions") || strings.Contains(text, "session.jsonl") {
+		return ".empryo/sessions", true
+	}
+	for _, m := range protectedMarkers {
+		if strings.Contains(text, m) {
+			return m, false
+		}
+	}
+	return "", false
 }

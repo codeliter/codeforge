@@ -414,6 +414,9 @@ func checkReadOnlyTool(in Input) []Finding {
 		}
 		args = nested
 	}
+	if in.Tool == "run_tool" && slices.Contains(editTools, name) {
+		return []Finding{{RuleReadOnly, name + " edits files"}}
+	}
 	switch name {
 	case "editor":
 		return []Finding{{RuleReadOnly, "the editor can change files"}}

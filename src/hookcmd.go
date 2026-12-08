@@ -36,7 +36,7 @@ func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decis
 		// Which model does what is the user's choice: made by picking the exact command from a question.
 		facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in)
 		if headless || !ok || !guard.GateCommandApproved(in, facts) {
-			return guard.Decision{Reason: "codeforge blocked this: changing a model is the user's choice. Ask with ask_user, the exact command in the question " +
+			return guard.Decision{Reason: "codeforge blocked this: changing a model is the user's choice. Ask with ask_user, the exact command in the question's first sentence " +
 				"in backticks (\"Make `opencode-go/deepseek-v4-pro` the reviewer? This runs: `codeforge models set review.model opencode-go/deepseek-v4-pro`\"), " +
 				`one option per fix whose value is its exact command, and "Leave it" (value keep). Run exactly the picked command.`}
 		}
@@ -169,6 +169,23 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 	return guard.Decision{Allow: true}
 }
 
+// decideProtected keeps what the guard trusts out of the agent's hands outside review mode too. A session's log is
+// never written: a forged answer in it would grant a commit, a post or a plan. Codeforge's settings and the hook
+// configuration are the user's to change, so a write to them goes to the user to approve in their own session, and is
+// refused where nobody can.
+func decideProtected(in guard.Input, headless bool) guard.Decision {
+	reason, transcript := guard.ProtectedWrite(in)
+	switch {
+	case reason == "":
+		return guard.Decision{Allow: true}
+	case transcript:
+		return guard.Decision{Reason: "codeforge blocked this: the call " + reason + ". Only Empryo writes it."}
+	case headless:
+		return guard.Decision{Reason: "codeforge blocked this: the call " + reason + ", and nobody is at a terminal to approve it. Only the user can do this."}
+	}
+	return guard.Decision{Ask: true, Reason: "codeforge asks you first: the call " + reason + ". Approve it only if you asked for exactly this change."}
+}
+
 // sessionTranscript is the event log of the session the tool call runs in. The terminal app sends no session with a
 // tool call; the session is then the one whose writer lock this hook's own Empryo holds.
 func sessionTranscript(ctx context.Context, in guard.Input) string {
@@ -206,6 +223,9 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	d := guard.DecideOutsideReview(in)
 	if review {
 		d = guard.Decide(in, true)
+	}
+	if d.Allow {
+		d = decideProtected(in, review || os.Getenv(noAskEnv) == "1") // review mode never asks: it refuses
 	}
 	if !d.Allow && !review && os.Getenv(noAskEnv) != "1" {
 		// Accepting a gate finding or resetting the gate is the user's call: made by picking it from a question.

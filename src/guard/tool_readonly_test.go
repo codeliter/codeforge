@@ -17,12 +17,13 @@ func TestCheckTool_ReadOnlyRefusesTheEditorAndWorktreeChanges(t *testing.T) {
 		return call("run_tool", map[string]any{"name": name, "args": args})
 	}
 	for name, in := range map[string]Input{
-		"editor":                call("editor", map[string]any{"path": "a.go"}),
-		"editor via run_tool":   nested("editor", map[string]any{"path": "a.go"}),
-		"worktree create":       call("worktree", map[string]any{"action": "create", "branch": "x"}),
-		"worktree move":         nested("worktree", map[string]any{"action": "move", "branch": "x"}),
-		"worktree no action":    call("worktree", map[string]any{}),
-		"worktree no arguments": nested("worktree", nil),
+		"editor":                   call("editor", map[string]any{"path": "a.go"}),
+		"editor via run_tool":      nested("editor", map[string]any{"path": "a.go"}),
+		"worktree create":          call("worktree", map[string]any{"action": "create", "branch": "x"}),
+		"worktree move":            nested("worktree", map[string]any{"action": "move", "branch": "x"}),
+		"worktree no action":       call("worktree", map[string]any{}),
+		"worktree no arguments":    nested("worktree", nil),
+		"an edit through run_tool": nested("edit_file", map[string]any{"path": ".empryo/sessions/s/session.jsonl"}),
 	} {
 		require.NotEmpty(t, CheckTool(in, true).Blocked, name)
 		require.Empty(t, CheckTool(in, false).Blocked, name+": outside review mode it is allowed")
