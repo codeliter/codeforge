@@ -158,6 +158,8 @@ func execute(ctx context.Context, j *Job, d Deps, every time.Duration) error {
 		select {
 		case ex := <-done:
 			cancelSleep()
+			// The tick still running ends before the job is finished, so nothing reads the clock beside it.
+			<-tick //nolint:errcheck // the command ended; how the cancelled sleep ended does not matter
 			if ex.Code == 0 {
 				return finish(j, d, Done, "", ex)
 			}
