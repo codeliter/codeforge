@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/codeliter/codeforge/src/config"
 	"github.com/codeliter/codeforge/src/fsutil"
@@ -434,23 +435,39 @@ func openWith(ctx context.Context, home string, env ideEnv, args []string, w io.
 	return nil
 }
 
-// focusIDE brings the IDE to the front; tests replace it.
-// It brings the IDE to the front, so what it opened is in front of the user rather than behind the terminal: a
-// JetBrains launcher hands the files to the running IDE and leaves it in the background. It activates the app now, and
-// once more a moment later, after the IDE has opened its window. Best effort: a failure leaves the files open, only
-// not in front. Only macOS is handled; elsewhere the window manager decides.
+// focusIDE brings the IDE to the front, so what it opened is in front of the user rather than behind the terminal: a
+// JetBrains launcher hands the files to the running IDE and leaves it in the background. It activates the app now and
+// once more after a moment, once the IDE has drawn its window; codeforge waits for that, so nothing is left running
+// behind it. Best effort: a failure leaves the files open, only not in front. Only macOS is handled; elsewhere the
+// window manager decides. Tests replace it.
 var focusIDE = func(goos string, use *foundIDE) {
-	if goos != "darwin" || use.App == "" {
+	target := appToFocus(goos, use)
+	if len(target) == 0 {
 		return
 	}
-	app := strings.TrimSuffix(use.App, ".app")
-	if exec.Command("open", "-a", app).Run() != nil { //nolint:noctx,gosec // macOS's own open, with an IDE found on this machine
-		return
+	activate := func() bool { return exec.Command("open", target...).Run() == nil } //nolint:noctx,gosec // macOS's own open, with an IDE found on this machine
+	if activate() {
+		time.Sleep(focusAgainAfter)
+		activate()
 	}
-	// Detached, so it runs after codeforge has exited; the app name is passed as an argument, never into the script.
-	later := exec.Command("/bin/sh", "-c", `sleep 2; open -a "$0"`, app) //nolint:noctx,gosec // as above
-	_ = later.Start()                                                    //nolint:errcheck // focusing again is a nicety
-	go later.Wait()                                                      //nolint:errcheck // reaped if codeforge is still running
+}
+
+// focusAgainAfter is how long an IDE takes to draw the window it was asked to open.
+const focusAgainAfter = 1500 * time.Millisecond
+
+// appToFocus is what macOS's open activates the IDE by: the .app bundle its launcher sits in, else the app's name.
+// nil off macOS, or for an IDE with no app.
+func appToFocus(goos string, use *foundIDE) []string {
+	if goos != "darwin" {
+		return nil
+	}
+	if i := strings.Index(use.Launcher, ".app/"); i >= 0 {
+		return []string{use.Launcher[:i+len(".app")]}
+	}
+	if use.App == "" {
+		return nil
+	}
+	return []string{"-a", strings.TrimSuffix(filepath.Base(use.App), ".app")}
 }
 
 // errNoChanges says there is nothing uncommitted to show; errNotRepo, that there is no checkout to show it from.

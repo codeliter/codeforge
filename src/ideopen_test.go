@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,10 +14,26 @@ import (
 )
 
 // focused records the IDEs codeforge brought to the front; tests never focus a real app.
-var focused []string
+var (
+	focusedMu sync.Mutex
+	focused   []string
+)
 
 func init() { //nolint:gochecknoinits // keeps every test in the package off the real desktop
-	focusIDE = func(_ string, use *foundIDE) { focused = append(focused, use.ID) }
+	focusIDE = func(_ string, use *foundIDE) {
+		focusedMu.Lock()
+		defer focusedMu.Unlock()
+		focused = append(focused, use.ID)
+	}
+}
+
+func TestAppToFocus(t *testing.T) {
+	inApp := &foundIDE{ideSpec: ideSpec{App: "GoLand.app"}, Launcher: "/Applications/GoLand.app/Contents/MacOS/goland"}
+	require.Equal(t, []string{"/Applications/GoLand.app"}, appToFocus("darwin", inApp), "the bundle the launcher is in")
+	onPath := &foundIDE{ideSpec: ideSpec{App: "Visual Studio Code.app"}, Launcher: "/usr/local/bin/code"}
+	require.Equal(t, []string{"-a", "Visual Studio Code"}, appToFocus("darwin", onPath), "else the app by name")
+	require.Nil(t, appToFocus("darwin", &foundIDE{Launcher: "/usr/bin/subl"}), "no app")
+	require.Nil(t, appToFocus("linux", inApp), "the window manager decides off macOS")
 }
 
 // fakeIDEEnv is a machine with the given launchers on PATH, apps installed and processes running.
@@ -121,7 +138,9 @@ func TestOpen_ChangesOpensEachFileSideBySide(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(repo, "gone.go")))
 	require.NoError(t, openWith(t.Context(), home, webstorm, []string{"--changes"}, &out))
 	require.Len(t, launched, 1, "one diff window, and no project launch that could stop to ask where to open")
+	focusedMu.Lock()
 	require.Equal(t, "webstorm", focused[len(focused)-1], "and the IDE comes to the front")
+	focusedMu.Unlock()
 	call := launched[0]
 	require.Equal(t, "diff", call[0], "JetBrains' own diff view, never a .diff file")
 	before, after := call[1], call[2]
