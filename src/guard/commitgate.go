@@ -532,11 +532,18 @@ func GateCommandApproved(in Input, f SessionFacts) bool {
 		// Several fixes may be offered in one question, so the pick itself names the command: its value is it.
 		want = strings.Join(w, " ")
 	}
-	if want == "" || strings.Join(strings.Fields(f.LastAnswer), " ") != want {
+	cmd := strings.Join(w, " ")
+	answer := strings.Join(strings.Fields(f.LastAnswer), " ")
+	if want != "" && answer == cmd {
+		// The pick's own value is the whole command: what runs is exactly what the user picked, however long the
+		// question was (Empryo keeps only its first 400 characters, so a command further down can not be found there).
+		return true
+	}
+	if want == "" || want == "cmd" || answer != want {
 		return false
 	}
 	// The whole command, not a shorter one inside it: what follows it in the question ends it.
-	q, cmd := strings.Join(strings.Fields(f.LastQuestion), " "), strings.Join(w, " ")
+	q := strings.Join(strings.Fields(f.LastQuestion), " ")
 	for i := strings.Index(q, cmd); i >= 0; {
 		rest := q[i+len(cmd):]
 		if rest == "" || strings.ContainsRune(".\"'`)?", rune(rest[0])) {
@@ -551,8 +558,10 @@ func GateCommandApproved(in Input, f SessionFacts) bool {
 	return false
 }
 
-// userDecision is the answer value that lets the agent run a codeforge command that is the user's decision: "accept"
-// for gate accept, "reset" for gate reset, "set" for models set (model set too); "" for any other command.
+// userDecision names a codeforge command that is the user's decision, which the agent runs once the user picked it
+// from a question: "accept" and "reset" for the gate (whose older questions answered with that word), "set" for models
+// set (model set too), "cmd" for the rest, whose pick must be the exact command. "" for any other command. A learn
+// command naming a session is never one: codeforge names the session itself.
 func userDecision(w []string) string {
 	if len(w) < 3 || w[0] != "codeforge" {
 		return ""
@@ -562,6 +571,11 @@ func userDecision(w []string) string {
 		return w[2]
 	case (w[1] == "models" || w[1] == "model") && w[2] == "set": // the picker too, which only a person can work
 		return "set"
+	case w[1] == "gate" && w[2] == "unaccept",
+		w[1] == "review" && (w[2] == "accept" || w[2] == "unaccept"),
+		w[1] == "learn" && slices.Contains([]string{"accept", "dismiss", "forget", "revert"}, w[2]) &&
+			!slices.ContainsFunc(w, func(a string) bool { return strings.HasPrefix(a, "--session") || a == "-s" }):
+		return "cmd"
 	}
 	return ""
 }
@@ -585,3 +599,7 @@ func SetsModels(in Input) bool {
 	}
 	return false
 }
+
+// UserPicked reports a codeforge command the user may let the agent run by picking it from a question: gate accept or
+// reset, or models set.
+func UserPicked(in Input) bool { return isGateDecision(in) }

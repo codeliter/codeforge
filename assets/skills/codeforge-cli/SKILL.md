@@ -18,11 +18,16 @@ description: Everything the codeforge CLI can do and which commands you may run 
 - **Learning, write:** when the user states a standing rule or corrects how you work, record it in their words: `codeforge learn correct 'Always use table-driven tests'`. One line, no secrets, never `--session`. Run it as a command of its own, with nothing else on the line, so codeforge can count it for this session. It is counted, not applied: the same sentence recorded in two different sessions becomes a rule at the next launch (announced, undone with `codeforge learn forget RN`); anything less waits as a proposal for the user's `codeforge learn accept PN`. Record only what the user said, in their exact words, once per session; never repeat one to raise its count. `codeforge learn outcome -- COMMAND [ARGS]` runs a check without a shell (10 minute limit) and records passed, failed or incomplete.
 - **State and setup, read:** `codeforge doctor` (setup, sign-in, models, persona, trust), `codeforge models` and `models recommend`, `codeforge provider show`, `codeforge persona describe [--full]`, `codeforge persona list`, `codeforge sessions --list [--all]`, `codeforge version`.
 
+## The user's decisions, run on their pick
+These are the user's decisions. The user never has to open a terminal for one: ask with `ask_user`, name the command in the question's first sentence ("This runs: `codeforge gate reset`"), and give its option the exact command as its value. Once they pick it, run exactly that command, nothing else on the line. Each pick covers one run. Without the pick the guard refuses it.
+- Decisions on your work: `gate accept|unaccept|reset`, `review accept|unaccept`.
+- Models: `models set ROLE MODEL...` (`model set` is the same), no flags.
+- What is learned: `learn accept|dismiss|forget|revert`.
+
 ## Only the user runs these
-They are the user's decisions, and the guard refuses most of them from you. Say which command to run and why; never look for another route.
-- Settings: `init`, `repair`, `reinit`, `trust`, `models set|apply|configure`, `provider set|configure|clear`.
-- Decisions on your work: `gate accept|unaccept|reset`, `review accept|unaccept`. The one way you may run `gate accept` or `gate reset`: the user picked it from your `ask_user` question that showed the exact command ("This runs: codeforge gate accept PATH:LINE REASON", answer value `accept`; "This runs: codeforge gate reset", value `reset`). Run exactly that command, nothing else on the line. The same holds for `models set ROLE MODEL`: only after the user picked that exact command, given as the option's value; `model set` is the same command.
-- Decisions on what is learned: `learn accept|dismiss|forget|revert`, any `learn` command with `--session`, and `codeforge observe`.
+They need the user's own terminal or are never the agent's. Say which command to run and why; never look for another route.
+- Interactive settings: `init`, `setup`, `repair`, `reinit`, `trust`, `models apply|configure`, `provider configure`.
+- Any `learn` command with `--session`, and `codeforge observe`.
 - `gh` aliases and extensions other than `gh stack`; scripts and interpreter code that call `codeforge`.
 
 Not refused, but still the user's call, in their own terminal: `persona update|clear|share|forget|revert` and `explain`.

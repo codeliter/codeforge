@@ -248,6 +248,31 @@ func TestGateCommandApproved_OnlyThePickedCommandRuns(t *testing.T) {
 	require.False(t, GateCommandApproved(shellCall(t, "shell", "codeforge gate reset"), f))
 }
 
+func TestGateCommandApproved_ThePickedValueIsTheCommand(t *testing.T) {
+	long := strings.Repeat("Context the user reads first. ", 20) + "This runs: codeforge gate reset" // past Empryo's 400-character cut
+	cut := long[:400] + "… (+" + "200 chars)"
+	for name, tc := range map[string]struct {
+		cmd, question, answer string
+		ok                    bool
+	}{
+		"reset, value is the command, question cut":      {"codeforge gate reset", cut, "codeforge gate reset", true},
+		"accept with a quoted reason":                    {"codeforge gate accept src/a.go:3 'not a bug'", "Accept it?", "codeforge gate accept src/a.go:3 not a bug", true},
+		"the old form: value reset, command in question": {"codeforge gate reset", "This runs: `codeforge gate reset`", "reset", true},
+		"the old form, command cut from the question":    {"codeforge gate reset", cut, "reset", false},
+		"another command than the one picked":            {"codeforge gate reset", "", "codeforge gate accept a.go:1 x", false},
+		"a learned rule the user accepts":                {"codeforge learn accept P1", "", "codeforge learn accept P1", true},
+		"a learn command naming a session":               {"codeforge learn accept P1 --session s", "", "codeforge learn accept P1 --session s", false},
+		"a PR finding the user accepts":                  {"codeforge review accept 5 src/a.go:3 by design", "", "codeforge review accept 5 src/a.go:3 by design", true},
+		"gate unaccept":                                  {"codeforge gate unaccept src/a.go:3", "", "codeforge gate unaccept src/a.go:3", true},
+		"a new command answered with a word":             {"codeforge gate unaccept src/a.go:3", "This runs: codeforge gate unaccept src/a.go:3", "cmd", false},
+		"observe is never approved":                      {"codeforge observe", "", "codeforge observe", false},
+		"a flag smuggled into a set":                     {"codeforge models set --global model a/b", "", "codeforge models set --global model a/b", false},
+	} {
+		got := GateCommandApproved(shellCall(t, "shell", tc.cmd), SessionFacts{LastQuestion: tc.question, LastAnswer: tc.answer})
+		require.Equal(t, tc.ok, got, name)
+	}
+}
+
 func TestOpensPR(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh pr create --draft --title x --body y": true,
