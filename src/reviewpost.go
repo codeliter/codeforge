@@ -167,11 +167,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 	}
 	// The closing Decision line is the review's suggestion for its type, shown as such, not as a line of text; the user
 	// picks the decision that is posted.
-	decision, display := review.ParseDecision(text)
-	if fu.Active() && decision == review.DecisionApprove && fu.Unsettled(answers) {
-		// A blocking thread is still open: the suggestion is never to approve past it.
-		decision = review.DecisionRequestChanges
-	}
+	unsettled := fu.Active() && fu.Unsettled(answers)
 	// A blocker a juror found must not be missing from what goes up; everything else the jury says stays out. Without
 	// posting, the leads follow from finishLeads.
 	leads := ""
@@ -184,7 +180,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 			leads = checkLeads(ctx, leads, reviewTurn(argv, env))
 		}
 	}
-	decision = withLeads(decision, leads, text)
+	decision, display := suggestDecision(text, leads, unsettled)
 	asked, answer := false, false
 	if styled {
 		ask := post.Enabled() && !post.Preapproved() && !unreadable // a round whose verdicts did not read is never posted
@@ -213,11 +209,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 				// The walkthrough, then the review again. Rewrites and deletions marked so far are kept, as written.
 				if len(changes) > 0 {
 					text, _, _ = applyEdits(text, changes)
-					decision, display = review.ParseDecision(text)
-					if fu.Active() && decision == review.DecisionApprove && fu.Unsettled(answers) {
-						decision = review.DecisionRequestChanges // never suggest approving past an open blocking thread
-					}
-					decision = withLeads(decision, leads, text)
+					decision, display = suggestDecision(text, leads, unsettled)
 				}
 				if key == keyWalk {
 					showWalkthrough(ctx, walk)
@@ -245,11 +237,7 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 				next.Answers = append(next.Answers, "Your questions were not answered: "+err.Error()+". Your rewrites and deletions are kept; ask again with ? or /.")
 			}
 			round, text = next, next.Text
-			decision, display = review.ParseDecision(text)
-			if fu.Active() && decision == review.DecisionApprove && fu.Unsettled(answers) {
-				decision = review.DecisionRequestChanges
-			}
-			decision = withLeads(decision, leads, text)
+			decision, display = suggestDecision(text, leads, unsettled)
 			key, changes, shown = showReview(ctx, display, decision, dropCoveredLeads(leads, text), out.Bytes(), ask, threads, round, seen)
 		}
 		*chat = key == keyChat
@@ -366,6 +354,51 @@ func runShownReview(ctx context.Context, argv, env []string, limit time.Time, st
 	return nil
 }
 
+// suggestDecision is the decision codeforge suggests for text, with the text shown without its Decision line. Where
+// the reviewer's own Decision line says Approve and the suggestion is stricter, reviewDecisionNote says why, so the
+// review's final comment, still written as an approval, is never posted under Request changes unexplained.
+func suggestDecision(text, leads string, unsettled bool) (review.Decision, string) {
+	decision, display := review.ParseDecision(text)
+	stated := review.StatedDecision(text)
+	why := ""
+	if stated == review.DecisionApprove && decision != stated {
+		why = "it marks a finding blocking"
+	}
+	if decision == review.DecisionApprove && unsettled {
+		// A blocking thread is still open: the suggestion is never to approve past it.
+		decision, why = review.DecisionRequestChanges, "a blocking thread from your earlier review is still open"
+	}
+	if decision == review.DecisionApprove && dropCoveredLeads(leads, text) != "" {
+		why = "a blocker another reviewer found still stands"
+	}
+	decision = withLeads(decision, leads, text)
+	reviewDecisionNote = ""
+	if why != "" && decision != stated {
+		reviewDecisionNote = "the reviewer wrote " + stated.Label() + ", but " + why
+	}
+	return decision, display
+}
+
+// reviewDecisionNote says why the suggested decision is stricter than the one the reviewer wrote; "" when it is not.
+var reviewDecisionNote string
+
+// decisionNote is reviewDecisionNote as the view shows it beside the decision, "" when there is none.
+func decisionNote(st codeStyle) string {
+	if reviewDecisionNote == "" {
+		return ""
+	}
+	return st.paint(st.pal.dim, " · "+reviewDecisionNote)
+}
+
+// decisionWarning tells the user, above the review, that its final comment still reads as the reviewer's decision.
+func decisionWarning(st codeStyle, decision review.Decision) string {
+	if reviewDecisionNote == "" {
+		return ""
+	}
+	return st.paint(st.pal.issue, "Suggested: "+decision.Label()+".") + st.paint(st.pal.dim, " Note: "+reviewDecisionNote+
+		". The final comment may still read as an approval: rewrite it before you post, or post as you see fit.")
+}
+
 // withLeads is the suggested decision with the blocking leads that still stand: a blocker another reviewer found that
 // the review neither makes nor rules out is not disproved, so the suggestion is never to approve past it. The user's own
 // pick and a lead the user deleted still decide.
@@ -408,7 +441,7 @@ func showReview(ctx context.Context, text string, decision review.Decision, lead
 	reader := reviewReader(ctx, text)
 	code := reader.source(ctx, st)
 	footer := runFooter(raw, st)
-	verdict := st.paint(st.pal.dim, "suggested: ") + st.paint(decisionColor(decision, st), decision.Label())
+	verdict := st.paint(st.pal.dim, "suggested: ") + st.paint(decisionColor(decision, st), decision.Label()) + decisionNote(st)
 	if accordionAvailable() {
 		// On a wide terminal an outline of the review stands beside it, and the review is laid out for what is left.
 		wide, pane := st, outlineWidth(st)
@@ -456,7 +489,10 @@ func reviewView(st codeStyle, code codeSource, text, leads string, decision revi
 	}
 	// A follow-up round's earlier threads come first: what the author did about them is the point of the round.
 	a.Items = append(slices.Clone(threads), a.Items...)
-	verdict := st.paint(st.pal.dim, "suggested: ") + st.paint(decisionColor(decision, st), decision.Label())
+	verdict := st.paint(st.pal.dim, "suggested: ") + st.paint(decisionColor(decision, st), decision.Label()) + decisionNote(st)
+	if w := decisionWarning(st, decision); w != "" {
+		a.Intro = strings.TrimSpace(w + "\n\n" + a.Intro)
+	}
 	for i, item := range a.Items {
 		if strings.Contains(item.Title, finalCommentTitle) {
 			a.Items[i].Summary = verdict

@@ -37,6 +37,21 @@ var decisionLine = regexp.MustCompile(`(?i)^\s*\**\s*decision\s*:?\s*\**\s*(appr
 // IsDecisionLine reports whether line is a Decision line as ParseDecision reads one.
 func IsDecisionLine(line string) bool { return decisionLine.MatchString(line) }
 
+// StatedDecision is the decision the review's own closing Decision line states, Comment when it has none: what the
+// reviewer wrote, before a blocking finding overrules it.
+func StatedDecision(review string) Decision {
+	lines := strings.Split(strings.TrimRight(review, "\n "), "\n")
+	if m := decisionLine.FindStringSubmatch(lines[len(lines)-1]); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "approve":
+			return DecisionApprove
+		case "request changes":
+			return DecisionRequestChanges
+		}
+	}
+	return DecisionComment
+}
+
 // ParseDecision takes the review's closing `Decision: Approve|Comment|Request changes` line off its text. A review with
 // no such line is a Comment. A blocking issue in the review always makes it Request changes, whatever the line says, so
 // a review can never approve past its own blocker.
