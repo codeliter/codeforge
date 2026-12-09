@@ -361,7 +361,7 @@ func suggestDecision(text, leads string, unsettled bool) (review.Decision, strin
 	decision, display := review.ParseDecision(text)
 	stated := review.StatedDecision(text)
 	why := ""
-	if stated == review.DecisionApprove && decision != stated {
+	if decision != stated {
 		why = "it marks a finding blocking"
 	}
 	if decision == review.DecisionApprove && unsettled {
@@ -390,13 +390,21 @@ func decisionNote(st codeStyle) string {
 	return st.paint(st.pal.dim, " · "+reviewDecisionNote)
 }
 
+// decisionSentence is reviewDecisionNote as a sentence of its own, with a space before it; "" when there is none.
+func decisionSentence() string {
+	if reviewDecisionNote == "" {
+		return ""
+	}
+	return " " + strings.ToUpper(reviewDecisionNote[:1]) + reviewDecisionNote[1:] + "."
+}
+
 // decisionWarning tells the user, above the review, that its final comment still reads as the reviewer's decision.
 func decisionWarning(st codeStyle, decision review.Decision) string {
 	if reviewDecisionNote == "" {
 		return ""
 	}
-	return st.paint(st.pal.issue, "Suggested: "+decision.Label()+".") + st.paint(st.pal.dim, " Note: "+reviewDecisionNote+
-		". The final comment may still read as an approval: rewrite it before you post, or post as you see fit.")
+	return st.paint(st.pal.issue, "Suggested: "+decision.Label()+".") + st.paint(st.pal.dim, decisionSentence()+
+		" The final comment may still read that way: rewrite it before you post, or post as you see fit.")
 }
 
 // withLeads is the suggested decision with the blocking leads that still stand: a blocker another reviewer found that

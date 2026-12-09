@@ -23,8 +23,7 @@ func previewView(p review.Preview, decision review.Decision, st codeStyle, code 
 	}
 	a := forms.Accordion{
 		Intro: st.paint(st.pal.bold, "Preview") + st.paint(st.pal.dim, "  what goes on the PR when you post; q goes back to the review") + "\n" +
-			st.paint(st.pal.dim, "As the decision you pick (suggested: ") + st.paint(decisionColor(decision, st), decision.Label()) + st.paint(st.pal.dim, ")."+
-			strings.TrimPrefix(decisionNote(codeStyle{}), " ·")),
+			st.paint(st.pal.dim, "As the decision you pick (suggested: ") + st.paint(decisionColor(decision, st), decision.Label()) + st.paint(st.pal.dim, ")."+decisionSentence()),
 		Accent: st.pal.accent, Dim: st.pal.dim,
 	}
 	a.Items = append(a.Items, forms.Section{

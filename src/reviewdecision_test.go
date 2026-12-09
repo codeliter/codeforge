@@ -31,8 +31,12 @@ func TestSuggestDecision_SaysWhyItIsStricterThanTheReviewer(t *testing.T) {
 	require.Contains(t, reviewDecisionNote, "a blocker another reviewer found still stands")
 
 	d, _ = suggestDecision("suggestion: a.go:1 — use x\n\nDecision: Comment", "", true)
-	require.Equal(t, review.DecisionComment, d, "only an approval is made stricter")
+	require.Equal(t, review.DecisionComment, d, "an open thread only stops an approval")
 	require.Empty(t, reviewDecisionNote)
+
+	d, _ = suggestDecision("issue (blocking): a.go:1 — drops data\n\nDecision: Comment", "", false)
+	require.Equal(t, review.DecisionRequestChanges, d)
+	require.Equal(t, "the reviewer wrote Comment, but it marks a finding blocking", reviewDecisionNote, "a Comment made stricter says so too")
 }
 
 func TestReviewView_ShowsWhyTheSuggestionDiffers(t *testing.T) {
@@ -41,7 +45,9 @@ func TestReviewView_ShowsWhyTheSuggestionDiffers(t *testing.T) {
 	d, display := suggestDecision(text, "", false)
 	a := reviewView(codeStyle{width: 100}, nil, display, "", d, reviewRound{}, nil, true)
 	require.Contains(t, a.Intro, "Suggested: Request changes.")
-	require.Contains(t, a.Intro, "the reviewer wrote Approve, but it marks a finding blocking")
+	require.Contains(t, a.Intro, "The reviewer wrote Approve, but it marks a finding blocking. The final comment may still read that way")
+	p := previewView(review.Preview{Body: display}, d, codeStyle{width: 100}, nil)
+	require.Contains(t, p.Intro, "(suggested: Request changes). The reviewer wrote Approve, but it marks a finding blocking.")
 	found := false
 	for _, it := range a.Items {
 		if strings.Contains(it.Title, finalCommentTitle) {
