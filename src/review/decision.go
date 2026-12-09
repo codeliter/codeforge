@@ -57,17 +57,9 @@ func StatedDecision(review string) Decision {
 // a review can never approve past its own blocker.
 func ParseDecision(review string) (Decision, string) {
 	lines := strings.Split(strings.TrimRight(review, "\n "), "\n")
-	d := DecisionComment
-	if n := len(lines); n > 0 {
-		if m := decisionLine.FindStringSubmatch(lines[n-1]); m != nil {
-			switch strings.ToLower(m[1]) {
-			case "approve":
-				d = DecisionApprove
-			case "request changes":
-				d = DecisionRequestChanges
-			}
-			lines = lines[:n-1]
-		}
+	d := StatedDecision(review) // read once, in StatedDecision, so the two never drift apart
+	if n := len(lines); n > 0 && decisionLine.MatchString(lines[n-1]) {
+		lines = lines[:n-1]
 	}
 	text := strings.TrimSpace(strings.Join(lines, "\n"))
 	for _, l := range lines {
