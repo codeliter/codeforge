@@ -96,8 +96,8 @@ func checkIn(command string, readOnly bool, cwd string) Result {
 			continue
 		}
 
-		// A command name built from a variable can spell `codeforge observe` where no pattern reads it. This only
-		// sees the name in the same command string; one carried across a shell boundary in the environment is not caught.
+		// A command name built from a variable can spell `codeforge observe` where no pattern reads it. One carried into
+		// an inner shell through the environment is caught where the inner shell is read, below.
 		if !readOnly && strings.HasPrefix(words[0], "$") && learningText.MatchString(command) {
 			r.Blocked = append(r.Blocked, Finding{RuleLearning, learningReason})
 			continue
@@ -145,6 +145,12 @@ func checkIn(command string, readOnly bool, cwd string) Result {
 		}
 
 		if inner, ok := shellScript(words); ok {
+			// A name assigned or exported outside the inner shell reaches it through the environment, where the check
+			// of the inner script alone cannot see it: c=codeforge; d=learn; export c d; bash -c '$c $d correct x'.
+			if !readOnly && learningText.MatchString(command) && runsVariableCommand(inner) {
+				r.Blocked = append(r.Blocked, Finding{RuleLearning, learningReason})
+				continue
+			}
 			// The inner shell starts where this one is, after any cd earlier in the line.
 			r.merge(checkIn(inner, readOnly, joinDir(cwd, dir)))
 			continue
@@ -204,6 +210,16 @@ func checkIn(command string, readOnly bool, cwd string) Result {
 		}
 	}
 	return r
+}
+
+// runsVariableCommand reports a script with a command whose name comes from a variable.
+func runsVariableCommand(script string) bool {
+	for _, seg := range segments(script) {
+		if w := commandWords(seg); len(w) > 0 && strings.HasPrefix(w[0], "$") {
+			return true
+		}
+	}
+	return false
 }
 
 func classify(w []string, cwd string, expands bool) []Finding {

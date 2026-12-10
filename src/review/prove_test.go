@@ -91,6 +91,7 @@ func TestProve(t *testing.T) {
 			if tt.blocked {
 				require.Empty(t, res.Leads)
 				require.Contains(t, res.Blocking[0].What, "proven: TestProofKeepsAll")
+				require.Contains(t, res.Blocking[0].What, ": got [1 2])", "the finding shows what the test reported")
 			}
 			_, err := os.Stat(filepath.Join(repo, "page/proof_test.go"))
 			require.ErrorIs(t, err, os.ErrNotExist, "the repository is never written")

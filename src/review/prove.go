@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/codeliter/codeforge/src/text"
 )
 
 // Asker answers a prompt that wants no verdict. EmpryoReviewer is one; Prove needs it to have tests written.
@@ -45,6 +47,8 @@ type ProofTest struct {
 	Head, Base testOutcome
 	// Output is the end of the last run's output, to tell a test that did not compile from one that failed.
 	Output string
+	// Failure is what the test reported when it failed on the change, so a finding shows what actually broke.
+	Failure string
 }
 
 type testOutcome int
@@ -153,6 +157,7 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 			continue
 		}
 		t.Head, t.Output = runProof(ctx, run, repo, scratch, t)
+		t.Failure = failureLine(t.Output)
 		if t.Head == testUnusable {
 			p.Tests = append(p.Tests, t)
 			continue
@@ -194,7 +199,12 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 		if k := slices.Index(*from, c.f); k >= 0 {
 			*from = slices.Delete(*from, k, k+1)
 		}
-		c.f.What += " (proven: " + t.Name + " in " + t.File + " fails on the change)"
+		c.f.What += " (proven: " + t.Name + " in " + t.File + " fails on the change"
+		if t.Failure != "" {
+			// The test may fail for another reason than the one it was written for; what it reported shows which.
+			c.f.What += ": " + t.Failure
+		}
+		c.f.What += ")"
 		res.Blocking = append(res.Blocking, c.f)
 	}
 	slices.SortStableFunc(res.Blocking, compareFindings)
@@ -318,7 +328,39 @@ func runProof(ctx context.Context, run GoRunner, tree, scratch string, t ProofTe
 	pkg := "./" + filepath.ToSlash(filepath.Dir(t.File))
 	out, err := run(ctx, tree, []string{"TMPDIR=" + scratch, "GOTMPDIR=" + scratch, "GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod"},
 		"test", "-overlay", ov, "-count=1", "-run", "^"+t.Name+"$", pkg)
-	return outcomeOf(string(out), err, t.Name), tail(string(out))
+	o := outcomeOf(string(out), err, t.Name)
+	if o == testFails {
+		// The failure itself, not the end of the output, which is go test's summary lines.
+		return o, failureText(string(out))
+	}
+	return o, tail(string(out))
+}
+
+// failureText is the part of a failing run that says why: from the first reported failure, a few lines.
+func failureText(out string) string {
+	const shown = 600
+	if i := strings.Index(out, "--- FAIL"); i >= 0 {
+		out = out[i:]
+	}
+	return text.Cut(out, shown)
+}
+
+var (
+	assertMessage = regexp.MustCompile(`(?m)^\s*Messages:\s*(.+)$`)
+	assertError   = regexp.MustCompile(`(?m)^\s*Error:\s*(.+)$`)
+	testLog       = regexp.MustCompile(`(?m)^\s*\S+_test\.go:\d+: (.+)$`)
+	panicLine     = regexp.MustCompile(`(?m)^panic: (.+)$`)
+)
+
+// failureLine is the one line of a test failure that says what went wrong: a panic, the assertion's message, the
+// assertion's error, or the test's own log line, in that order.
+func failureLine(out string) string {
+	for _, re := range []*regexp.Regexp{panicLine, assertMessage, assertError, testLog} {
+		if m := re.FindStringSubmatch(out); m != nil {
+			return strings.TrimSpace(m[1])
+		}
+	}
+	return ""
 }
 
 // proofVerdict marks a cached answer of Prove's: the tests it was given, not a review's verdict.

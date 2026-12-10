@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // The walk-through gate: in chat, work and ticket sessions the agent commits or pushes only after the user picked
@@ -30,13 +31,43 @@ func GitWrites(in Input) (commit, push bool) {
 
 // OnlyCommits reports whether every history-changing git command in a tool call is a plain git commit: what respond's
 // unattended first pass may run.
+// OnlyCommits reports whether every history-changing git command in a tool call is a plain git commit: what respond's
+// unattended first pass may run. Anything else that moves a branch, a tag or HEAD's history is refused: merges, rebases,
+// resets, forced tags and branches, amended commits and pushes.
 func OnlyCommits(in Input) bool {
 	for _, w := range shellCommands(in) {
-		if len(w) >= 2 && w[0] == "git" && slices.Contains([]string{"merge", "cherry-pick", "revert", "am", "rebase", "push"}, w[1]) {
+		if len(w) == 0 || w[0][strings.LastIndex(w[0], "/")+1:] != "git" {
+			continue
+		}
+		args := w[1+len(gitGlobals(w)):]
+		if len(args) > 0 && rewritesHistory(args[0], args[1:]) {
 			return false
 		}
 	}
 	return true
+}
+
+// rewritesHistory reports a git subcommand that changes history or refs in a way a plain commit does not.
+func rewritesHistory(sub string, args []string) bool {
+	flag := func(fs ...string) bool {
+		return slices.ContainsFunc(args, func(a string) bool {
+			return slices.ContainsFunc(fs, func(f string) bool { return a == f || strings.HasPrefix(a, f+"=") })
+		})
+	}
+	switch sub {
+	case "merge", "cherry-pick", "revert", "am", "rebase", "push", "reset", "update-ref", "filter-branch", "filter-repo", "replace", "pull":
+		return true
+	case "commit":
+		return flag("--amend", "--fixup", "--squash")
+	case "tag":
+		// Listing tags reads; any other form creates, moves or deletes one.
+		return len(args) > 0 && !flag("-l", "--list", "-n", "--contains", "--points-at", "--merged", "--no-merged", "--sort", "--format", "-v", "--verify")
+	case "branch":
+		return flag("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-u", "--set-upstream-to")
+	case "checkout", "switch":
+		return flag("-B", "-C", "--orphan", "--force-create")
+	}
+	return false
 }
 
 // OpensPR reports whether a tool call opens a pull request: gh pr create, or gh stack submit for a stack.
@@ -62,7 +93,7 @@ func Posts(in Input) int {
 		case len(w) >= 3 && w[0] == "gh" && w[1] == "pr" && (w[2] == "comment" || w[2] == "review"):
 			n++
 		case len(w) >= 3 && w[0] == "gh" && w[1] == "api" && w[2] == "graphql":
-			if slices.ContainsFunc(w, func(a string) bool { return strings.Contains(strings.ToLower(a), "mutation") }) || slices.ContainsFunc(w, isFileInput) {
+			if slices.ContainsFunc(w, func(a string) bool { return strings.Contains(strings.ToLower(a), "mutation") }) || readsFile(w) {
 				n++
 			}
 		case len(w) >= 2 && w[0] == "gh" && w[1] == "api":
@@ -89,7 +120,30 @@ func isBodyFlag(a string) bool {
 
 // isFileInput reports a gh api flag that reads the body or a field from a file, whose contents the hook cannot see.
 func isFileInput(a string) bool {
-	return a == "--input" || strings.HasPrefix(a, "--input=") || a == "-F" || strings.HasPrefix(a, "-F") || strings.HasPrefix(a, "--field")
+	return a == "--input" || strings.HasPrefix(a, "--input=")
+}
+
+// readsFile reports a gh api call that takes its body or a field from a file, whose contents the hook cannot see:
+// --input, or a typed field whose value is @file (-F query=@q.graphql). A typed field with a plain value
+// (-F owner=x) reads nothing.
+func readsFile(w []string) bool {
+	for i, a := range w {
+		v, ok := "", false
+		switch {
+		case isFileInput(a):
+			return true
+		case (a == "-F" || a == "--field") && i+1 < len(w):
+			v, ok = w[i+1], true
+		case strings.HasPrefix(a, "--field="):
+			v, ok = strings.TrimPrefix(a, "--field="), true
+		case strings.HasPrefix(a, "-F") && len(a) > 2:
+			v, ok = a[2:], true
+		}
+		if _, val, found := strings.Cut(v, "="); ok && found && strings.HasPrefix(val, "@") {
+			return true
+		}
+	}
+	return false
 }
 
 // sendsWrite reports a gh api call whose method writes.
@@ -143,27 +197,92 @@ func WritesFiles(in Input) bool {
 }
 
 // fileCommands change files whatever their arguments.
-var fileCommands = set("rm", "mv", "cp", "tee", "touch", "mkdir", "rmdir", "truncate", "dd", "install", "ln", "patch", "unzip", "tar")
+var fileCommands = set("rm", "mv", "cp", "tee", "touch", "mkdir", "rmdir", "truncate", "dd", "install", "ln", "patch")
 
 // editsByCommand reports a command that writes files: one of fileCommands, an in-place sed or perl, a formatter told
 // to write, or an interpreter running code given on the command line.
+// editsByCommand reports a command that writes files: one of fileCommands, an archive tool that extracts or builds, an
+// in-place sed or perl, a formatter told to write, or an interpreter running code given on the command line.
 func editsByCommand(w []string) bool {
 	has := func(flags ...string) bool {
 		return slices.ContainsFunc(w[1:], func(a string) bool {
-			return slices.ContainsFunc(flags, func(f string) bool { return a == f || strings.HasPrefix(a, f) && strings.HasPrefix(f, "-i") })
+			return slices.ContainsFunc(flags, func(f string) bool { return a == f || strings.HasPrefix(a, f+"=") })
 		})
 	}
 	switch name := w[0]; {
 	case fileCommands[name]:
 		return true
-	case name == "sed" || name == "perl":
-		return has("-i", "--in-place")
+	case name == "tar":
+		return !tarOnlyLists(w[1:])
+	case name == "unzip":
+		return !unzipOnlyReads(w[1:])
+	case name == "sed":
+		return has("--in-place") || inPlaceFlag(w[1:], "efl")
+	case name == "perl":
+		return inPlaceFlag(w[1:], "MmIeExlCdD0")
 	case name == "gofmt" || name == "goimports" || name == "gofumpt":
 		return has("-w")
-	case name == "prettier" || name == "eslint" || name == "ruff" || name == "black":
-		return has("--write", "--fix") || name == "black" || name == "ruff" && slices.Contains(w, "format")
+	case name == "prettier" || name == "eslint":
+		return has("--write", "--fix")
+	case name == "black" || name == "ruff" && slices.Contains(w, "format"):
+		// A formatter writes unless told only to check or show the diff.
+		return !has("--check", "--diff")
+	case name == "ruff":
+		return has("--fix")
 	case strings.HasPrefix(name, "python") || name == "node" || name == "ruby" || name == "deno" || name == "bun":
 		return has("-c", "-e", "--eval")
+	}
+	return false
+}
+
+// inPlaceFlag reports an -i among clustered short flags (-i, -i.bak, -pi, -ni): the letters are read up to the first
+// one in stop, which takes a value of its own (perl -MList::Util has no -i).
+func inPlaceFlag(args []string, stop string) bool {
+	for _, a := range args {
+		if len(a) < 2 || a[0] != '-' || a[1] == '-' {
+			continue
+		}
+		for _, c := range a[1:] {
+			if c == 'i' {
+				return true
+			}
+			if strings.ContainsRune(stop, c) || !unicode.IsLetter(c) {
+				break
+			}
+		}
+	}
+	return false
+}
+
+// tarOnlyLists reports a tar call that only lists an archive: t (or --list) and none of the modes that write.
+func tarOnlyLists(args []string) bool {
+	lists := false
+	for i, a := range args {
+		switch {
+		case a == "--list":
+			lists = true
+		case strings.HasPrefix(a, "--"):
+			if slices.Contains([]string{"--extract", "--get", "--create", "--append", "--update", "--delete", "--concatenate"}, strings.Split(a, "=")[0]) {
+				return false
+			}
+		case strings.HasPrefix(a, "-") || i == 0:
+			// The first word may be the old-style bundle without a dash: tar tf a.tar.
+			letters := strings.TrimPrefix(a, "-")
+			if strings.ContainsAny(letters, "xcruA") {
+				return false
+			}
+			lists = lists || strings.ContainsRune(letters, 't')
+		}
+	}
+	return lists
+}
+
+// unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it.
+func unzipOnlyReads(args []string) bool {
+	for _, a := range args {
+		if a == "-v" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], "ltZp") {
+			return true
+		}
 	}
 	return false
 }

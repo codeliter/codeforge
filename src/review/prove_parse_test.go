@@ -45,3 +45,18 @@ func TestProofTests(t *testing.T) {
 		})
 	}
 }
+
+func TestFailureLine(t *testing.T) {
+	tests := []struct{ name, out, want string }{
+		{"assertion message", "--- FAIL: TestX\n    Error Trace: x_test.go:9\n    Error:      Should be false\n    Messages:   a read is not a post\n", "a read is not a post"},
+		{"assertion without message", "--- FAIL: TestX\n    Error:      Should be false\n", "Should be false"},
+		{"t.Fatalf", "--- FAIL: TestX (0.00s)\n    x_test.go:9: got [1 2]\nFAIL\n", "got [1 2]"},
+		{"a panic wins", "--- FAIL: TestX\npanic: runtime error: index out of range [3] with length 3\n    Messages: x\n", "runtime error: index out of range [3] with length 3"},
+		{"nothing to say", "FAIL\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, failureLine(tt.out))
+		})
+	}
+}
