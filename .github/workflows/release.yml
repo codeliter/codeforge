@@ -13,7 +13,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: No scratch files are tracked
         run: |
           if git ls-files | grep -E '(^|/)zz_|\$\{|(^|/)a(\.go)?$'; then
@@ -43,7 +43,7 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - uses: actions/setup-go@v5
