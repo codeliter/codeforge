@@ -48,6 +48,10 @@ func fitEffort(want string, supported []string) string {
 			return lvl
 		}
 	}
+	// Only off, none or default are known: the model's own default is the one it is sure to accept.
+	if slices.Contains(supported, "default") {
+		return "default"
+	}
 	return want
 }
 

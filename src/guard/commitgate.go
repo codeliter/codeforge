@@ -295,9 +295,6 @@ func tarOnlyLists(args []string) bool {
 	return lists
 }
 
-// unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it.
-// unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it. Only option
-// words count: the value after -d and the patterns after -x are paths, whatever letters they hold.
 // unzipOnlyReads reports an unzip call that lists, tests, prints or shows the comment of an archive instead of
 // extracting it. Only option words count: the directory of -d (attached or not) and the patterns after -x are paths,
 // whatever letters they hold.

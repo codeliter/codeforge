@@ -214,6 +214,7 @@ func TestFitEffort(t *testing.T) {
 	require.Equal(t, "none", fitEffort("none", deepseek), "a juror's no-thinking request where the model has it")
 	require.Equal(t, "low", fitEffort("none", kimi), "the lowest level where it has not")
 	require.Equal(t, "low", fitEffort("none", nil), "never send none to a model whose levels are unknown")
+	require.Equal(t, "default", fitEffort("none", []string{"off", "default"}), "the model's default when it has no level to pick")
 }
 
 func TestClassify_RiskyFloorSkipsTheJudges(t *testing.T) {
