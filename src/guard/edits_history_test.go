@@ -46,10 +46,12 @@ func TestEdits_ReadsAndWritesOfFormattersAndArchives(t *testing.T) {
 		"tar tf a.tar": false, "tar -tvf a.tar": false, "tar --list -f a.tar": false,
 		"tar xf a.tar": true, "tar -czf a.tgz src": true, "tar --extract -f a.tar": true,
 		"unzip -l a.zip": false, "unzip -qql a.zip": false, "unzip a.zip": true, "unzip -o a.zip": true,
+		"unzip a.zip -d -tmpl": true, "unzip a.zip -x -lp": true,
 		"sed -i s/a/b/ a.go": true, "sed -ni s/a/b/p a.go": true, "sed -i.bak s/a/b/ a.go": true,
 		"sed --in-place=.bak s/a/b/ a.go": true, "sed -n s/a/b/p a.go": false, "sed -e s/i/j/ a.go": false,
 		"perl -pi -e s/a/b/ a.go": true, "perl -i.bak -pe s/a/b/ a.go": true, "perl -ne print a.go": false,
-		"perl -MList::Util -e 1": false,
+		"perl -MList::Util -e 1": false, "perl -0pi -e s/a/b/ a.go": true, "perl -0777pi -e s/a/b/ a.go": true,
+		"perl -lpi -e s/a/b/ a.go": true, "black --version": false, "black --help": false,
 	}
 	for c, want := range tests {
 		require.Equal(t, want, Edits(shellCall(t, "shell", c)), c)

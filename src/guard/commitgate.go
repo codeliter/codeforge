@@ -30,8 +30,6 @@ func GitWrites(in Input) (commit, push bool) {
 }
 
 // OnlyCommits reports whether every history-changing git command in a tool call is a plain git commit: what respond's
-// unattended first pass may run.
-// OnlyCommits reports whether every history-changing git command in a tool call is a plain git commit: what respond's
 // unattended first pass may run. Anything else that moves a branch, a tag or HEAD's history is refused: merges, rebases,
 // resets, forced tags and branches, amended commits and pushes.
 func OnlyCommits(in Input) bool {
@@ -199,8 +197,6 @@ func WritesFiles(in Input) bool {
 // fileCommands change files whatever their arguments.
 var fileCommands = set("rm", "mv", "cp", "tee", "touch", "mkdir", "rmdir", "truncate", "dd", "install", "ln", "patch")
 
-// editsByCommand reports a command that writes files: one of fileCommands, an in-place sed or perl, a formatter told
-// to write, or an interpreter running code given on the command line.
 // editsByCommand reports a command that writes files: one of fileCommands, an archive tool that extracts or builds, an
 // in-place sed or perl, a formatter told to write, or an interpreter running code given on the command line.
 func editsByCommand(w []string) bool {
@@ -219,14 +215,14 @@ func editsByCommand(w []string) bool {
 	case name == "sed":
 		return has("--in-place") || inPlaceFlag(w[1:], "efl")
 	case name == "perl":
-		return inPlaceFlag(w[1:], "MmIeExlCdD0")
+		return inPlaceFlag(w[1:], "MmIeExCdD")
 	case name == "gofmt" || name == "goimports" || name == "gofumpt":
 		return has("-w")
 	case name == "prettier" || name == "eslint":
 		return has("--write", "--fix")
 	case name == "black" || name == "ruff" && slices.Contains(w, "format"):
 		// A formatter writes unless told only to check or show the diff.
-		return !has("--check", "--diff")
+		return !has("--check", "--diff", "--version", "--help", "-h")
 	case name == "ruff":
 		return has("--fix")
 	case strings.HasPrefix(name, "python") || name == "node" || name == "ruby" || name == "deno" || name == "bun":
@@ -235,8 +231,9 @@ func editsByCommand(w []string) bool {
 	return false
 }
 
-// inPlaceFlag reports an -i among clustered short flags (-i, -i.bak, -pi, -ni): the letters are read up to the first
-// one in stop, which takes a value of its own (perl -MList::Util has no -i).
+// inPlaceFlag reports an -i among clustered short flags (-i, -i.bak, -pi, -ni, -0777pi, -lpi): the letters are read up
+// to the first one in stop, which takes a value of its own (perl -MList::Util has no -i). Digits are read past, since
+// perl's -0 and -l take an optional number and the cluster goes on after it.
 func inPlaceFlag(args []string, stop string) bool {
 	for _, a := range args {
 		if len(a) < 2 || a[0] != '-' || a[1] == '-' {
@@ -246,7 +243,7 @@ func inPlaceFlag(args []string, stop string) bool {
 			if c == 'i' {
 				return true
 			}
-			if strings.ContainsRune(stop, c) || !unicode.IsLetter(c) {
+			if strings.ContainsRune(stop, c) || !unicode.IsLetter(c) && !unicode.IsDigit(c) {
 				break
 			}
 		}
@@ -278,9 +275,17 @@ func tarOnlyLists(args []string) bool {
 }
 
 // unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it.
+// unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it. Only option
+// words count: the value after -d and the patterns after -x are paths, whatever letters they hold.
 func unzipOnlyReads(args []string) bool {
-	for _, a := range args {
-		if a == "-v" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], "ltZp") {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-x":
+			return false
+		case a == "-d":
+			i++
+		case a == "-v" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], "ltZp"):
 			return true
 		}
 	}

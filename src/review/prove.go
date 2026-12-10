@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/codeliter/codeforge/src/text"
 )
@@ -357,10 +358,24 @@ var (
 func failureLine(out string) string {
 	for _, re := range []*regexp.Regexp{panicLine, assertMessage, assertError, testLog} {
 		if m := re.FindStringSubmatch(out); m != nil {
-			return strings.TrimSpace(m[1])
+			return printableLine(m[1])
 		}
 	}
 	return ""
+}
+
+// maxFailureLine bounds the test's report in a finding; it is text a model's test printed, so it is also cleaned.
+const maxFailureLine = 200
+
+// printableLine keeps printable text on one line: a test's output must not move the terminal or forge more lines.
+func printableLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	return text.Cut(strings.Join(strings.Fields(s), " "), maxFailureLine)
 }
 
 // proofVerdict marks a cached answer of Prove's: the tests it was given, not a review's verdict.
