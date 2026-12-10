@@ -54,6 +54,7 @@ func TestFailureLine(t *testing.T) {
 		{"a panic wins", "--- FAIL: TestX\npanic: runtime error: index out of range [3] with length 3\n    Messages: x\n", "runtime error: index out of range [3] with length 3"},
 		{"nothing to say", "FAIL\n", ""},
 		{"control characters are cleaned", "    Messages:   bad \x1b[2Jcleared\r\n", "bad [2Jcleared"},
+		{"bidi overrides are cleaned", "    Messages:   a\u202eb\n", "a b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

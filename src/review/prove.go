@@ -157,8 +157,7 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 			p.Tests = append(p.Tests, t)
 			continue
 		}
-		t.Head, t.Output = runProof(ctx, run, repo, scratch, t)
-		t.Failure = failureLine(t.Output)
+		t.Head, t.Output, t.Failure = runProof(ctx, run, repo, scratch, t)
 		if t.Head == testUnusable {
 			p.Tests = append(p.Tests, t)
 			continue
@@ -170,7 +169,7 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 			}
 			t.Base = testUnusable
 			if baseTree != "" {
-				t.Base, _ = runProof(ctx, run, baseTree, scratch, t)
+				t.Base, _, _ = runProof(ctx, run, baseTree, scratch, t)
 			}
 		}
 		p.Tests = append(p.Tests, t)
@@ -311,18 +310,18 @@ func testPackage(repo, file string) bool {
 }
 
 // runProof runs one test in tree, added through go's file overlay so the tree itself is never written.
-func runProof(ctx context.Context, run GoRunner, tree, scratch string, t ProofTest) (testOutcome, string) {
+func runProof(ctx context.Context, run GoRunner, tree, scratch string, t ProofTest) (outcome testOutcome, output, failure string) {
 	src := filepath.Join(scratch, strconv.Itoa(t.Finding)+"_"+t.Name+".go")
 	if err := os.WriteFile(src, []byte(t.Code), cacheFilePerm); err != nil {
-		return testUnusable, err.Error()
+		return testUnusable, err.Error(), ""
 	}
 	overlay, err := json.Marshal(map[string]map[string]string{"Replace": {filepath.Join(tree, t.File): src}})
 	if err != nil {
-		return testUnusable, err.Error()
+		return testUnusable, err.Error(), ""
 	}
 	ov := filepath.Join(scratch, "overlay-"+strconv.Itoa(t.Finding)+"-"+filepath.Base(tree)+".json")
 	if err := os.WriteFile(ov, overlay, cacheFilePerm); err != nil {
-		return testUnusable, err.Error()
+		return testUnusable, err.Error(), ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, proofTimeout)
 	defer cancel()
@@ -331,10 +330,11 @@ func runProof(ctx context.Context, run GoRunner, tree, scratch string, t ProofTe
 		"test", "-overlay", ov, "-count=1", "-run", "^"+t.Name+"$", pkg)
 	o := outcomeOf(string(out), err, t.Name)
 	if o == testFails {
-		// The failure itself, not the end of the output, which is go test's summary lines.
-		return o, failureText(string(out))
+		// The failure itself, not the end of the output, which is go test's summary lines. Its one line is read from the
+		// whole output, so a long log before the assertion cannot cut it off.
+		return o, failureText(string(out)), failureLine(string(out))
 	}
-	return o, tail(string(out))
+	return o, tail(string(out)), ""
 }
 
 // failureText is the part of a failing run that says why: from the first reported failure, a few lines.
@@ -370,7 +370,8 @@ const maxFailureLine = 200
 // printableLine keeps printable text on one line: a test's output must not move the terminal or forge more lines.
 func printableLine(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		// Control characters move the terminal; format characters such as bidi overrides reorder what is shown.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r

@@ -210,6 +210,10 @@ func TestFitEffort(t *testing.T) {
 	require.Equal(t, "medium", fitEffort("medium", full))
 	require.Equal(t, "medium", fitEffort("medium", nil), "unknown support passes through")
 	require.Equal(t, "high", fitEffort("low", []string{"high", "max"}), "lowest supported when nothing fits below")
+	deepseek := []string{"default", "none", "low", "high", "max"}
+	require.Equal(t, "none", fitEffort("none", deepseek), "a juror's no-thinking request where the model has it")
+	require.Equal(t, "low", fitEffort("none", kimi), "the lowest level where it has not")
+	require.Equal(t, "low", fitEffort("none", nil), "never send none to a model whose levels are unknown")
 }
 
 func TestClassify_RiskyFloorSkipsTheJudges(t *testing.T) {
@@ -244,6 +248,14 @@ func TestTierTimed(t *testing.T) {
 			require.Empty(t, panel.Name, "no triage line, so the brief never asks the model for a jury")
 		})
 	}
+}
+
+func TestJuror(t *testing.T) {
+	j := TierRisky.Timed().Juror()
+	require.Equal(t, jurorSteps, j.MaxSteps)
+	require.Equal(t, jurorEffort, j.Effort)
+	require.True(t, j.Genome, "the juror reads the same context")
+	require.Equal(t, 6, TierDocs.Juror().MaxSteps, "never more steps than the tier had")
 }
 
 func TestTimeNote(t *testing.T) {

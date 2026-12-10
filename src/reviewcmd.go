@@ -81,7 +81,7 @@ func panelBrief(ctx context.Context, rc config.ReviewConfig, jurors jurorFactory
 	if time.Until(review.WorkDeadline(ctx))-review.KillGrace < review.MinRun {
 		return brief(plainTier, nil)
 	}
-	reviewers, cleanup := jurors(ctx, models, tier.Timed(), scratch)
+	reviewers, cleanup := jurors(ctx, models, tier.Timed().Juror(), scratch)
 	if len(reviewers) == 0 {
 		cleanup()
 		return brief(plainTier, nil)

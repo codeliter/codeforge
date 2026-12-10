@@ -38,6 +38,23 @@ func (t Tier) Timed() Tier {
 	return t
 }
 
+// The second opinion runs a lighter loop than the reviewer: in real gate runs on risky changes a slower model at the
+// reviewer's own steps and effort ran out of time in most runs, and a juror that never answers adds nothing. It asks
+// for no extended thinking: DeepSeek V4 Pro at low effort wrote about 19k output tokens a call and needed more than
+// 4m30s, and with none about 6k, answering every run within its limit with no loss of recall in the eval. A model that
+// cannot turn thinking off runs at its lowest level (see fitEffort).
+const (
+	jurorSteps  = 12
+	jurorEffort = "none"
+)
+
+// Juror returns the tier a second-opinion juror runs at: the same brief and files, fewer steps and less thinking.
+func (t Tier) Juror() Tier {
+	t.MaxSteps = min(t.MaxSteps, jurorSteps)
+	t.Effort = jurorEffort
+	return t
+}
+
 // Panel returns t without its jury wording. The panel is run by codeforge, in parallel, so the brief must not tell the
 // model to dispatch a jury of its own.
 func (t Tier) Panel() Tier {

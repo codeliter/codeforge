@@ -117,14 +117,18 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	recorder := &review.Recorder{}
 	reviewers := make([]review.Reviewer, len(models))
 	for i, m := range models {
-		reviewers[i] = recorder.Wrap(review.EmpryoReviewer{Bin: bin, Model: m, Dir: repo, Tier: timed, Wrap: sandboxCommand, Sink: usage.add})
+		t := timed
+		if i > 0 {
+			t = timed.Juror()
+		}
+		reviewers[i] = recorder.Wrap(review.EmpryoReviewer{Bin: bin, Model: m, Dir: repo, Tier: t, Wrap: sandboxCommand, Sink: usage.add})
 	}
 
 	brief := review.PromptLocal(local, tier, nil) + note + review.Pack(ctx, review.ExecRunner{}, repo, packed, tier)
 	// A cached verdict stands only for the same inputs: the brief the reviewer read, the limits it ran under and the
 	// engine that ran it. The model is keyed by the name asked for; Empryo does not yet report the snapshot it resolved.
 	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, review.DoubtRule, tier.Name, strconv.FormatBool(followUp),
-		review.CacheKey(brief), fmt.Sprintf("%+v", timed), empryoVersion(ctx, bin))
+		review.CacheKey(brief), fmt.Sprintf("%+v %+v", timed, timed.Juror()), empryoVersion(ctx, bin))
 	opts := review.JuryOptions{
 		Cache:    &review.Cache{Dir: filepath.Join(config.Dir(home), "review-cache")},
 		CacheKey: func(model string) string { return review.CacheKey(tree, model, rubric) },

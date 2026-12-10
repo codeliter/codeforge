@@ -21,7 +21,14 @@ var (
 // fitEffort picks the highest level the model supports at or below want, so a tier never escalates past its budget.
 // A model with nothing at or below want gets its lowest supported level.
 func fitEffort(want string, supported []string) string {
-	if len(supported) == 0 || slices.Contains(supported, want) {
+	if slices.Contains(supported, want) {
+		return want
+	}
+	if len(supported) == 0 {
+		// Unknown levels: "none" is refused by models that cannot turn thinking off, and low is accepted everywhere.
+		if want == "none" || want == "off" {
+			return "low"
+		}
 		return want
 	}
 

@@ -58,12 +58,33 @@ func rewritesHistory(sub string, args []string) bool {
 	case "commit":
 		return flag("--amend", "--fixup", "--squash")
 	case "tag":
-		// Listing tags reads; any other form creates, moves or deletes one.
-		return len(args) > 0 && !flag("-l", "--list", "-n", "--contains", "--points-at", "--merged", "--no-merged", "--sort", "--format", "-v", "--verify")
+		// A write flag anywhere decides, whatever listing flag is beside it; without one, a name creates a tag unless
+		// the call lists.
+		if flag("--force", "--delete", "--annotate", "--sign", "--message", "--file", "--local-user") || shortFlags(args, "fdasmuFe") {
+			return true
+		}
+		names := slices.ContainsFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") })
+		// --sort and --format, like the filters, put git tag in list mode, and the word after them is their value.
+		return names && !flag("--list", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--sort", "--format") &&
+			!shortFlags(args, "ln")
 	case "branch":
-		return flag("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-u", "--set-upstream-to")
+		return flag("--force", "--delete", "--move", "--copy", "--set-upstream-to", "--unset-upstream", "--edit-description") ||
+			shortFlags(args, "fdDmMcCu")
 	case "checkout", "switch":
-		return flag("-B", "-C", "--orphan", "--force-create")
+		return flag("--orphan", "--force-create") || shortFlags(args, "BC")
+	}
+	return false
+}
+
+// shortFlags reports a short-option word (-D, -vD, -fu) holding any of letters. Only words before "--" count.
+func shortFlags(args []string, letters string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], letters) {
+			return true
+		}
 	}
 	return false
 }
@@ -277,6 +298,9 @@ func tarOnlyLists(args []string) bool {
 // unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it.
 // unzipOnlyReads reports an unzip call that lists, tests or prints an archive instead of extracting it. Only option
 // words count: the value after -d and the patterns after -x are paths, whatever letters they hold.
+// unzipOnlyReads reports an unzip call that lists, tests, prints or shows the comment of an archive instead of
+// extracting it. Only option words count: the directory of -d (attached or not) and the patterns after -x are paths,
+// whatever letters they hold.
 func unzipOnlyReads(args []string) bool {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -285,7 +309,8 @@ func unzipOnlyReads(args []string) bool {
 			return false
 		case a == "-d":
 			i++
-		case a == "-v" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], "ltZp"):
+		case strings.HasPrefix(a, "-d"):
+		case a == "-v" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsAny(a[1:], "ltZpz"):
 			return true
 		}
 	}

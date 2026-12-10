@@ -121,7 +121,16 @@ func TestEvalLargeStability(t *testing.T) {
 			wg.Go(func() {
 				rs := make([]Reviewer, len(models))
 				for k, m := range models {
-					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: tier, Sink: sink}
+					jt := tier
+					// CODEFORGE_EVAL_JUROR_FULL=1 runs the second opinions at the reviewer's tier, as before Juror.
+					if k > 0 && os.Getenv("CODEFORGE_EVAL_JUROR_FULL") == "" {
+						jt = tier.Juror()
+						// CODEFORGE_EVAL_JUROR_EFFORT tries another effort for the second opinions.
+						if e := os.Getenv("CODEFORGE_EVAL_JUROR_EFFORT"); e != "" {
+							jt.Effort = e
+						}
+					}
+					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: jt, Sink: sink}
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
 				res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
