@@ -66,6 +66,12 @@ func runMode(ctx context.Context, p prepared, args []string) error {
 	case "persona":
 		return runPersonaUpdate(ctx, p.home, bin, cfg, rest[1:])
 	case "gate":
+		if len(rest) == 2 && rest[0] == "--replay" {
+			return runGateReplay(ctx, p.home, rest[1], os.Stdout)
+		}
+		if len(rest) > 0 {
+			return errGateUsage
+		}
 		return runGate(ctx, p.home, bin, cfg, os.Stdout)
 	case "respond":
 		return respondLaunch(ctx, p.home, bin, cfg, rest)

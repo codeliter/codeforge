@@ -35,7 +35,7 @@ func (r EmpryoReviewer) Name() string {
 }
 
 func (r EmpryoReviewer) Review(ctx context.Context, brief string) (string, error) {
-	return r.run(ctx, brief+VerdictInstructions, func(out string) bool { _, err := ParseVerdict(out); return err == nil })
+	return r.run(ctx, brief+verdictRules(), func(out string) bool { _, err := ParseVerdict(out); return err == nil })
 }
 
 // Ask runs the same read-only juror on a prompt that wants no verdict, such as writing a test, and returns its answer.

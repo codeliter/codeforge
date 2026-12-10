@@ -499,8 +499,13 @@ after the jury ([settle.go](src/review/settle.go), [prove.go](src/review/prove.g
 finding only one reviewer raised: one more fresh review and a check by another model family run side by side, and the
 finding stays blocking when either agrees or no usable answer comes back. One the check rejects and the second run did
 not find becomes Doubted, and what only the second run found becomes a Lead; neither blocks. Proving then takes up to
-four Leads and Doubted findings in Go files and has the first reviewer write a test for each that fails because of that
-bug. The gate runs each test, added through `go test -overlay` so no file is written, on the change and on the change's
+four Leads, Doubted findings and suspects in Go files, and has the first reviewer write a test for each that fails
+because of that bug. A suspect is a should on a changed line holding a comparison, boolean operator or bound: in the
+large-diff eval, reviewers that missed a seeded operator bug as blocking had often named it as a should ("relies on
+precedence, add parentheses"). For the same reason each reviewer is told never to leave a doubt about a condition as a
+should, but to trace one input and either block with it or drop it (`DoubtRule` in
+[verdict.go](src/review/verdict.go)). The answer is read for each test's finding, file and function wherever the
+reviewer put them, so a test is not lost to a header written differently. The gate runs each test, added through `go test -overlay` so no file is written, on the change and on the change's
 base exported with `git archive`. A test that fails on the change and passes on the base, or cannot build there because
 the code is new, proves a bug the change brings, and its finding blocks with the test named. A test that passes, does
 not compile, or fails on the base too proves nothing. Proof tests are code a model wrote, so they run under a Seatbelt
@@ -508,6 +513,14 @@ profile with no network that can write only to the temporary directory and go's 
 without macOS `sandbox-exec` proving is off. Both steps cache their answers with the jury's verdicts, so a rerun on the
 same tree settles and proves the same way. `TestEvalLargeStability` measures them on the same jury runs: how far
 repeated runs' blocking findings overlap, and recall, for the jury alone, after settling and after proving.
+
+Every gate run is recorded in the `gate-records` folder of Codeforge's state directory for as long as the verdict cache
+keeps entries ([gaterecord.go](src/review/gaterecord.go)): the brief, the tier, the models, the engine version, each
+model call by reviewer, kind and prompt hash with its answer, and the answers taken from the cache.
+`codeforge gate --replay RECORD` (or `last`, the repository's newest record) runs the jury, settling, proving and the repository's tests again on the same tree, with
+each reviewer answering from the record, so no model is called, and reports whether the blocking findings match. It
+refuses a tree that has changed and records no round or pass; a call the original run never made gets an error nothing
+retries. A model's answer cannot be made to repeat; a recorded one can, which is what lets a gate result be audited.
 
 The interactive review's jury requirement is expressed in the brief and skill. The separate voluntary
 `codeforge gate` also has programmatic quorum, verdict parsing, cache, and finding-grounding checks.

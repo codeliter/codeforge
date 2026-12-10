@@ -85,7 +85,7 @@ func TestEvalLargeStability(t *testing.T) {
 	var off, on, tested arm
 	var settled Settlement
 	var proved Proof
-	provedDefects, provedOther := 0, 0
+	provedDefects, provedOther, testsRead := 0, 0, 0
 	gorun := SandboxedGo(t.Context())
 	var mu sync.Mutex
 	var report strings.Builder
@@ -142,6 +142,7 @@ func TestEvalLargeStability(t *testing.T) {
 				scancel()
 				// Prove reads the settled result on its own clock, as the gate does after settling.
 				pctx, pcancel := context.WithTimeout(t.Context(), AgentLimit+2*proofTimeout)
+				res.Suspects = Suspects(res.Should, l.Diff)
 				pres, pr := Prove(pctx, dir, "main", brief, rs[0], gorun, res, JuryOptions{Now: time.Now()})
 				pcancel()
 				if pr.Answer != "" {
@@ -153,6 +154,7 @@ func TestEvalLargeStability(t *testing.T) {
 				onB[i], leads[i], testB[i], done[i] = res.Blocking, res.Leads, pres.Blocking, true
 				mu.Lock()
 				proved.Tried, proved.Written, proved.Proven = proved.Tried+pr.Tried, proved.Written+pr.Written, proved.Proven+pr.Proven
+				testsRead += len(pr.Tests)
 				settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
 				if !s.Ran {
 					unsettled += s.Lone
@@ -238,8 +240,8 @@ func TestEvalLargeStability(t *testing.T) {
 	fmt.Fprintf(&report, "\nwith tests          on %.3f  tested %.3f  better in %d, worse in %d cases; sign test p=%.4f, signed-rank p=%.4f (one-sided)",
 		mean(on.overlap), mean(tested.overlap), twins, tlosses, SignTest(twins, tlosses), SignedRank(tdiffs))
 	fmt.Fprintf(&report, "\ndefect agreement    off %.3f  on %.3f  tested %.3f  (share of run pairs that agree on each seeded defect)", mean(off.agreement), mean(on.agreement), mean(tested.agreement))
-	fmt.Fprintf(&report, "\nproofs: tests asked for %d findings, %d compiled, %d proven; proven seeded defects %d, proven other blockers %d",
-		proved.Tried, proved.Written, proved.Proven, provedDefects, provedOther)
+	fmt.Fprintf(&report, "\nproofs: tests asked for %d findings, %d read, %d compiled, %d proven; proven seeded defects %d, proven other blockers %d",
+		proved.Tried, testsRead, proved.Written, proved.Proven, provedDefects, provedOther)
 	for _, a := range []struct {
 		name string
 		arm  arm

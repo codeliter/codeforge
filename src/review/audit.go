@@ -48,6 +48,28 @@ func AuditLines(diff string) []string {
 	return out[:min(len(out), maxAuditLines)]
 }
 
+// Suspects are the should findings that sit on a changed line holding a comparison, boolean operator or bound: a
+// reviewer that doubts such a line and files it as a should ("relies on precedence") has often seen a real bug. Prove
+// asks for a test of each, so a doubt is settled by running code.
+func Suspects(should []Finding, diff string) []Finding {
+	sharp := map[string]bool{}
+	eachAddedCode(diff, func(file string, line int, code string) {
+		if !noiseLine.MatchString(code) && sharpToken.MatchString(" "+code+" ") {
+			sharp[fmt.Sprintf("%s:%d", file, line)] = true
+		}
+	})
+	var out []Finding
+	for _, f := range should {
+		for d := -1; d <= 1; d++ {
+			if sharp[fmt.Sprintf("%s:%d", f.File, f.Line+d)] {
+				out = append(out, f)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // wholeValue matches a line that logs or prints a whole value: every field of a struct goes out, secrets included,
 // and what the fields are is in a file the diff may not show.
 var wholeValue = regexp.MustCompile(`\b(zap\.(Any|Reflect|Object)|slog\.Any)\(|\)\.(Interface|Any|Object)\(|\b(Print|Println|Printf|Fprintf|Logf|Infof|Debugf|Warnf|Warningf|Fatalf|Panicf|Tracef|Infow|Debugw|Warnw)\([^)]*%[+#]v`)

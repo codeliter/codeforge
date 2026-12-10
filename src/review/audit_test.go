@@ -46,4 +46,23 @@ func TestAuditSection(t *testing.T) {
 	require.Empty(t, auditSection("+++ b/README.md\n@@ -1 +1 @@\n+text\n"))
 }
 
+func TestSuspects(t *testing.T) {
+	diff := "diff --git a/a.go b/a.go\n+++ b/a.go\n@@ -1,0 +1,4 @@\n+package a\n+func f(x, y int) bool {\n+\treturn x > 0 || y > 0 && x < y\n+}\n"
+	tests := []struct {
+		name string
+		f    Finding
+		want bool
+	}{
+		{"on the condition", Finding{File: "a.go", Line: 3, What: "relies on precedence"}, true},
+		{"a line off", Finding{File: "a.go", Line: 4, What: "add parentheses"}, true},
+		{"elsewhere in the file", Finding{File: "a.go", Line: 1, What: "package doc"}, false},
+		{"another file", Finding{File: "b.go", Line: 3, What: "x"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, len(Suspects([]Finding{tt.f}, diff)) == 1)
+		})
+	}
+}
+
 // The seeded defects of the large evals are checked against the checklist in TestEvalAuditCoversSeededDefects.

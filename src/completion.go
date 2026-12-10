@@ -42,6 +42,7 @@ var completionTree = []struct {
 	{word{"gate", "Review your branch and run the changed packages' tests"}, []word{
 		{"accept", "Accept a blocking finding you will not fix"}, {"unaccept", "Make an accepted finding block again"},
 		{"accepted", "List the accepted findings"}, {"reset", "Allow more gate runs on this branch"},
+		{"--replay", "Run a recorded gate run again on its recorded answers"},
 	}},
 	{word{"job", "Run a command once its preconditions hold"}, []word{
 		{"add", "Schedule a command"}, {"list", "List the jobs"}, {"show", "Show a job"}, {"watch", "Watch a job, or all, as it changes"}, {"wait", "Show the countdown, then the result"},

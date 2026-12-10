@@ -219,7 +219,8 @@ func classify(w []string, cwd string, expands bool) []Finding {
 			return []Finding{{RuleSelf, "only you can change codeforge settings"}}
 		}
 		// Accepting a finding or resetting the run cap is the user's call on the agent's work; listing is reading.
-		if len(w) > 2 && w[1] == "gate" && (len(w) != 3 || w[2] != "accepted") {
+		// Listing what was accepted and replaying a recorded run only read: a replay calls no model and records nothing.
+		if len(w) > 2 && w[1] == "gate" && (len(w) != 3 || w[2] != "accepted") && (len(w) != 4 || w[2] != "--replay") {
 			return []Finding{{RuleUserOnly, "only you can accept a gate finding or reset the gate's run cap"}}
 		}
 		if len(w) > 2 && w[1] == "review" && (w[2] == "accept" || w[2] == "unaccept" || strings.ContainsAny(w[2], "$`")) {

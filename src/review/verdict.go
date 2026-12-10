@@ -46,6 +46,23 @@ Your whole answer is exactly one fenced json block, with no prose before it and 
 verdict is "fail" when and only when blocking is non-empty. Blocking means wrong behaviour, data loss, a security problem or an unsafe rollout. Style is never blocking.
 A finding is Blocking, not a should, when the code produces a wrong result or crashes for some input, drops or reorders data, breaks a documented contract, or fails a test that ships with the change. "The tests would fail" or "the last line is lost" is Blocking even when no existing test covers that case. If you can state a concrete input that gets the wrong output, it is Blocking, and its what names that input.`
 
+// DoubtRule turns a suspected wrong condition from a should into a decision. Reviewers named seeded operator and
+// precedence bugs as shoulds ("relies on precedence, add parentheses") in most of the runs that missed them as
+// blocking: they saw the bug and did not settle it.
+const DoubtRule = `
+Never leave a doubt about a condition as a should. When you suspect a comparison, a && or ||, operator precedence, a bound or a skipped case gives the wrong result ("relies on precedence", "confirm another path handles it", "add parentheses"), settle it: trace one input through the code and the tests that ship with it. If the result is wrong, it is Blocking with that input; if it is right, drop it.`
+
+// withDoubtRule can be switched off by the evals, to measure what the rule adds.
+var withDoubtRule = true
+
+// verdictRules is what every gate reviewer is told about its answer.
+func verdictRules() string {
+	if withDoubtRule {
+		return VerdictInstructions + DoubtRule
+	}
+	return VerdictInstructions
+}
+
 // stepBudget tells a reviewer how many tool steps it has. A run that reaches its limit without a verdict is a wasted
 // review, so it must answer before then.
 // answerSteps are kept back from the tool budget for the answer itself.

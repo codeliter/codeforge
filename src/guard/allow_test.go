@@ -75,7 +75,7 @@ func TestCheck_SelfStillGuarded(t *testing.T) {
 		require.Equal(t, []string{RuleSelf}, rules(Check(cmd, false)), cmd)
 	}
 	require.Equal(t, []string{RuleLearning}, rules(Check("codeforge learn accept P1", false)))
-	for _, cmd := range []string{"codeforge gate accept a.go:3", "codeforge gate reset", "codeforge gate unaccept a.go:3", "codeforge gate $x",
+	for _, cmd := range []string{"codeforge gate accept a.go:3", "codeforge gate reset", "codeforge gate --replay a b", "codeforge gate --replay", "codeforge gate unaccept a.go:3", "codeforge gate $x",
 		"codeforge review accept 42 a.go:3", "codeforge review unaccept 42 a.go:3", "codeforge review $w 42 a.go:3"} {
 		require.Equal(t, []string{RuleUserOnly}, rules(Check(cmd, false)), "only the user accepts a finding or lifts the cap: %s", cmd)
 		require.False(t, DecideOutsideReview(input(t, "Bash", map[string]any{"command": cmd})).Allow, "outside review mode too: %s", cmd)
@@ -120,7 +120,7 @@ func TestCheck_SelfStillGuarded(t *testing.T) {
 		})
 	}
 	require.Equal(t, []string{"a | b", "c", "'make' '' 'deploy'"}, JobCommands([]string{"--until", "a | b", "--name", "n", "--while", "c", "--", "make", "", "deploy"}))
-	for _, cmd := range []string{"codeforge models", "codeforge models recommend", "codeforge gate", "codeforge gate accepted", "codeforge learn list", "codeforge provider", "codeforge provider show", "codeforge providers list"} {
+	for _, cmd := range []string{"codeforge models", "codeforge models recommend", "codeforge gate", "codeforge gate accepted", "codeforge gate --replay rec.json", "codeforge learn list", "codeforge provider", "codeforge provider show", "codeforge providers list"} {
 		require.Empty(t, rules(Check(cmd, false)), cmd)
 	}
 	for _, cmd := range []string{"codeforge models apply", "codeforge models fill", "codeforge models set model x/y", "codeforge models nope", "codeforge provider set copilot", "codeforge providers clear", "codeforge provider show --global x"} {

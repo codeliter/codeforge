@@ -40,6 +40,8 @@ type JuryOptions struct {
 	CacheKey  func(reviewer string) string
 	StopEarly bool
 	Now       time.Time
+	// OnHit, when set, is told of every answer taken from the cache, by the name it was cached under.
+	OnHit func(name string, v Verdict)
 }
 
 type JuryResult struct {
@@ -53,6 +55,8 @@ type JuryResult struct {
 	// Leads are blocking findings only Settle's second run raised. One more sample finds a missed bug now and then, but
 	// counting it would make the blocking list vary more from run to run, so it is shown and never blocks.
 	Leads []Finding
+	// Suspects are should findings on changed condition lines, which Prove also tries; see Suspects.
+	Suspects []Finding
 	// Settled are Settle's own calls, cached by SaveVerdicts like the votes so a rerun settles the same way.
 	Settled []Vote
 }
@@ -205,7 +209,11 @@ func cached(opts JuryOptions, name string) (Verdict, bool) {
 	if opts.Cache == nil || opts.CacheKey == nil {
 		return Verdict{}, false
 	}
-	return opts.Cache.Get(opts.CacheKey(name), opts.Now)
+	v, ok := opts.Cache.Get(opts.CacheKey(name), opts.Now)
+	if ok && opts.OnHit != nil {
+		opts.OnHit(name, v)
+	}
+	return v, ok
 }
 
 func hasGroundedBlock(repo string, v Verdict) bool {

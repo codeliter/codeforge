@@ -307,6 +307,10 @@ func evalCases(t *testing.T, cases []largeCase, gate bool) {
 							for _, b := range v.Blocking {
 								t.Logf("%s/%s finding %s:%d %s", c.name, s.name, b.File, b.Line, b.What)
 							}
+							// A defect named only as a should is a reviewer that saw the bug and did not block on it.
+							for _, b := range v.Should {
+								t.Logf("%s/%s should %s:%d %s", c.name, s.name, b.File, b.Line, b.What)
+							}
 						}
 					} else if r.err == nil {
 						r.err = perr

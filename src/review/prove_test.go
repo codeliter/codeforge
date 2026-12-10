@@ -114,6 +114,20 @@ func TestProve_TheSandboxRefusesWritesToTheTree(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestProve_AProvenSuspectLeavesTheShouldsAndBlocks(t *testing.T) {
+	run := SandboxedGo(t.Context())
+	if run == nil {
+		t.Skip("no OS sandbox here")
+	}
+	repo := proofRepo(t)
+	suspect := Finding{File: "page/page.go", Line: 4, What: "the bound may drop the last item"}
+	res, p := Prove(t.Context(), repo, "main", "brief", proofWriter{answer: proofBlock("1", "page/proof_test.go", "TestProofKeepsAll", keepsAll)}, run,
+		JuryResult{Should: []Finding{suspect}, Suspects: []Finding{suspect}}, JuryOptions{})
+	require.Equal(t, 1, p.Proven)
+	require.Empty(t, res.Should)
+	require.Len(t, res.Blocking, 1)
+}
+
 func TestProve_AsksOnlyForGoFindings(t *testing.T) {
 	var asked string
 	res, p := Prove(t.Context(), t.TempDir(), "main", "brief", proofWriter{asked: &asked}, func(context.Context, string, []string, ...string) ([]byte, error) { return nil, nil },

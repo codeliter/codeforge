@@ -35,8 +35,6 @@ const proveNote = "\n\nReviewers raised the findings below without enough agreem
 	"Answer with one fenced go block per test and nothing else. The block's first line names the finding, the file and the " +
 	"test function, exactly like this:\n// proof 2: path/to/pkg/name_proof_test.go TestProofWhatBreaks\n"
 
-var proofHeader = regexp.MustCompile(`^// proof (\d+): (\S+_test\.go) (Test[A-Za-z0-9_]+)\s*$`)
-
 // ProofTest is one test Prove ran: the finding it was written for, where it ran and what it showed.
 type ProofTest struct {
 	Finding int
@@ -84,21 +82,26 @@ type Proof struct {
 func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run GoRunner, res JuryResult, opts JuryOptions) (JuryResult, Proof) {
 	var p Proof
 	// The lists are edited below; the caller's slices must not change under it.
-	res.Blocking, res.Leads, res.Doubted = slices.Clone(res.Blocking), slices.Clone(res.Leads), slices.Clone(res.Doubted)
+	res.Blocking, res.Leads, res.Doubted, res.Should = slices.Clone(res.Blocking), slices.Clone(res.Leads), slices.Clone(res.Doubted), slices.Clone(res.Should)
 	ask, ok := writer.(Asker)
 	if !ok || run == nil {
 		return res, p
 	}
 	type candidate struct {
-		f    Finding
-		lead bool
+		f       Finding
+		lead    bool
+		suspect bool
 	}
 	var cands []candidate
 	for _, f := range res.Leads {
-		cands = append(cands, candidate{f, true})
+		cands = append(cands, candidate{f: f, lead: true})
 	}
 	for _, f := range res.Doubted {
-		cands = append(cands, candidate{f, false})
+		cands = append(cands, candidate{f: f})
+	}
+	// Suspects come last: a lead or a doubted finding was blocking to someone, a suspect only a should.
+	for _, f := range res.Suspects {
+		cands = append(cands, candidate{f: f, suspect: true})
 	}
 	cands = slices.DeleteFunc(cands, func(c candidate) bool {
 		return !strings.HasSuffix(c.f.File, ".go") || strings.HasSuffix(c.f.File, "_test.go")
@@ -135,7 +138,11 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 	}
 	defer os.RemoveAll(scratch)
 	baseTree := ""
-	tests := proofTests(out, len(cands))
+	files := make([]string, len(cands))
+	for i, c := range cands {
+		files[i] = c.f.File
+	}
+	tests := proofTests(out, files)
 	if len(tests) == 0 {
 		p.Answer = tail(out)
 	}
@@ -178,8 +185,11 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 		}
 		p.Proven++
 		from := &res.Doubted
-		if c.lead {
+		switch {
+		case c.lead:
 			from = &res.Leads
+		case c.suspect:
+			from = &res.Should
 		}
 		if k := slices.Index(*from, c.f); k >= 0 {
 			*from = slices.Delete(*from, k, k+1)
@@ -193,29 +203,90 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 
 // proofTests reads the go blocks of an answer, keeping those whose header names a finding in 1..n and a test file
 // inside the repository.
-func proofTests(out string, n int) []ProofTest {
+// proofTests reads the go blocks of an answer. A model does not always keep to the header asked for, so each block is
+// read for what it needs wherever the answer put it: the finding's number ("proof 2", "finding #2") in the block's
+// opening comments or the text just before it, the test file named there, and the first test function in the code. With
+// one finding the number may be left out; without a file named the test goes next to the finding's code. files[k-1] is
+// finding k's file. A block without a package clause, a test function or a file inside the repository is skipped.
+func proofTests(out string, files []string) []ProofTest {
 	var tests []ProofTest
-	parts := strings.Split(out, "```go")
-	for _, part := range parts[1:] {
-		code, _, closed := strings.Cut(part, "```")
+	rest := out
+	for {
+		start := strings.Index(rest, "```go")
+		if start < 0 {
+			return tests
+		}
+		lead := rest[max(0, start-proofLead):start]
+		body := rest[start+len("```go"):]
+		body = strings.TrimPrefix(body, "lang")
+		code, after, closed := strings.Cut(body, "```")
 		if !closed {
-			continue
+			return tests
 		}
+		rest = after
 		code = strings.TrimLeft(code, "\r\n")
-		header, _, _ := strings.Cut(code, "\n")
-		m := proofHeader.FindStringSubmatch(strings.TrimSpace(header))
-		if m == nil {
-			continue
+		if t, ok := proofTest(code, leadingComments(code), lead, files); ok {
+			tests = append(tests, t)
 		}
-		k, _ := strconv.Atoi(m[1]) //nolint:errcheck // the pattern holds only digits
-		file := filepath.ToSlash(filepath.Clean(m[2]))
-		if k < 1 || k > n || filepath.IsAbs(file) || slices.Contains(strings.Split(file, "/"), "..") ||
-			!strings.Contains(code, "func "+m[3]+"(") {
-			continue
-		}
-		tests = append(tests, ProofTest{Finding: k, File: file, Name: m[3], Code: code})
 	}
-	return tests
+}
+
+// proofLead is how much of the text before a block may name its finding and file.
+const proofLead = 400
+
+var (
+	proofNumber = regexp.MustCompile(`(?i)\b(?:proof|finding)\s*#?\s*(\d+)`)
+	proofFile   = regexp.MustCompile(`([A-Za-z0-9_./-]+_test\.go)`)
+	proofFunc   = regexp.MustCompile(`func (Test[A-Za-z0-9_]*)\(\w+ \*testing\.T\)`)
+)
+
+// proofTest reads one block. Its own opening comments win over the text before it, and in that text the mention
+// nearest the block wins, since an earlier one can belong to the previous block.
+func proofTest(code, comments, lead string, files []string) (ProofTest, bool) {
+	find := func(re *regexp.Regexp) string {
+		if m := re.FindStringSubmatch(comments); m != nil {
+			return m[1]
+		}
+		if all := re.FindAllStringSubmatch(lead, -1); len(all) > 0 {
+			return all[len(all)-1][1]
+		}
+		return ""
+	}
+	name := proofFunc.FindStringSubmatch(code)
+	if name == nil || !strings.Contains(code, "package ") {
+		return ProofTest{}, false
+	}
+	k := 0
+	if n := find(proofNumber); n != "" {
+		k, _ = strconv.Atoi(n) //nolint:errcheck // the pattern holds only digits
+	} else if len(files) == 1 {
+		k = 1
+	}
+	if k < 1 || k > len(files) {
+		return ProofTest{}, false
+	}
+	file := find(proofFile)
+	if file == "" {
+		file = filepath.Join(filepath.Dir(files[k-1]), "codeforge_proof_"+strconv.Itoa(k)+"_test.go")
+	}
+	file = filepath.ToSlash(filepath.Clean(file))
+	if filepath.IsAbs(file) || slices.Contains(strings.Split(file, "/"), "..") {
+		return ProofTest{}, false
+	}
+	return ProofTest{Finding: k, File: file, Name: name[1], Code: code}, true
+}
+
+// leadingComments is the comment lines a block opens with, before its package clause.
+func leadingComments(code string) string {
+	var b strings.Builder
+	for line := range strings.SplitSeq(code, "\n") {
+		l := strings.TrimSpace(line)
+		if l != "" && !strings.HasPrefix(l, "//") {
+			break
+		}
+		b.WriteString(l + "\n")
+	}
+	return b.String()
 }
 
 // testPackage reports whether file would sit in an existing Go package of the repository as a new file.

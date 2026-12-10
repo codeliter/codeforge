@@ -40,6 +40,10 @@ func applyEvalKnobs(t *testing.T) {
 	if os.Getenv("CODEFORGE_EVAL_NO_AUDIT") != "" {
 		withAudit = false
 	}
+	// CODEFORGE_EVAL_NO_DOUBT=1 leaves out the rule that settles a suspected wrong condition instead of filing a should.
+	if os.Getenv("CODEFORGE_EVAL_NO_DOUBT") != "" {
+		withDoubtRule = false
+	}
 	t.Logf("checklist %v", withAudit)
 }
 

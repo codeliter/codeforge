@@ -113,15 +113,17 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	}
 	timed := tier.Timed()
 	models := slices.Concat([]string{reviewerFor(tier, cfg.Review)}, review.JuryFor(tier, cfg.Review.SecondOpinion))
+	// Every answer is recorded, so the run can be read or replayed later: see codeforge gate --replay.
+	recorder := &review.Recorder{}
 	reviewers := make([]review.Reviewer, len(models))
 	for i, m := range models {
-		reviewers[i] = review.EmpryoReviewer{Bin: bin, Model: m, Dir: repo, Tier: timed, Wrap: sandboxCommand, Sink: usage.add}
+		reviewers[i] = recorder.Wrap(review.EmpryoReviewer{Bin: bin, Model: m, Dir: repo, Tier: timed, Wrap: sandboxCommand, Sink: usage.add})
 	}
 
 	brief := review.PromptLocal(local, tier, nil) + note + review.Pack(ctx, review.ExecRunner{}, repo, packed, tier)
 	// A cached verdict stands only for the same inputs: the brief the reviewer read, the limits it ran under and the
 	// engine that ran it. The model is keyed by the name asked for; Empryo does not yet report the snapshot it resolved.
-	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, tier.Name, strconv.FormatBool(followUp),
+	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, review.DoubtRule, tier.Name, strconv.FormatBool(followUp),
 		review.CacheKey(brief), fmt.Sprintf("%+v", timed), empryoVersion(ctx, bin))
 	opts := review.JuryOptions{
 		Cache:    &review.Cache{Dir: filepath.Join(config.Dir(home), "review-cache")},
@@ -129,6 +131,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		// Every reviewer finishes: cancelling the others at the first blocker is why findings arrived one round at a time.
 		StopEarly: false,
 		Now:       time.Now(),
+		OnHit:     recorder.Hit,
 	}
 	opts.Cache.Prune(opts.Now)
 
@@ -154,33 +157,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		verified <- verification{fs, err}
 	}()
 
-	res, err := review.Jury(panelCtx, repo, brief, reviewers, opts)
-	if err == nil {
-		// Findings only one reviewer raised are settled with a second run and a check by the other family, on a fresh
-		// agent clock that still ends before the review's work deadline.
-		settleCtx, stopSettle := context.WithDeadline(ctx, review.AgentEnd(ctx))
-		var s review.Settlement
-		res, s = review.Settle(settleCtx, repo, brief, reviewers, res, opts)
-		stopSettle()
-		// Settling may doubt every finding of a jury where one reviewer gave no verdict; one verdict cannot pass the gate.
-		if res.Passed() && !res.Quorate() {
-			err = fmt.Errorf("%w after settling its findings", review.ErrNoQuorum)
-		}
-		if s.Ran {
-			fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
-				s.Lone, s.Confirmed, s.Doubted, s.Added)
-		}
-		// Leads and doubted findings get a failing test asked for; one that fails on the change and not on its base
-		// blocks. The tests run in a sandbox with no network that cannot write to the repository.
-		proveCtx, stopProve := context.WithDeadline(ctx, review.WorkDeadline(ctx))
-		var pr review.Proof
-		res, pr = review.Prove(proveCtx, repo, local.Base, brief, reviewers[0], review.SandboxedGo(ctx), res, opts)
-		stopProve()
-		if pr.Ran {
-			fmt.Fprintf(w, "codeforge gate: asked for tests for %d unconfirmed findings; %d compiled and %d proved a bug the change brings\n",
-				pr.Tried, pr.Written, pr.Proven)
-		}
-	}
+	res, err := gatePanel(ctx, panelCtx, w, repo, local.Base, local.Diff, brief, reviewers, opts)
 	// Findings the user accepted as they are stay off the blocking list; the tests' findings are added after, so a
 	// failing test is never set aside.
 	var setAside []review.Finding
@@ -211,6 +188,9 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	report(ctx, w, repo, res)
 	reportAccepted(w, setAside)
 	fmt.Fprintf(w, "codeforge gate: done in %s; %s\n", time.Since(start).Round(time.Second), usage.totals())
+	saveGateRecord(home, w, review.GateRecord{At: start, Repo: repo, Tree: tree, Base: local.Base, Tier: tier.Name, Models: models,
+		Engine: empryoVersion(ctx, bin), Brief: brief, Diff: local.Diff, Files: local.Files, Calls: recorder.Calls(), Hits: recorder.Hits(),
+		Passed: err == nil && res.Passed(), Blocked: res.Blocking})
 	usage.record(gateRecord{At: time.Now(), Tier: tier.Name, Models: models, Files: len(packed.Files), Brief: len(brief),
 		Elapsed: time.Since(start).Seconds(), Passed: err == nil && res.Passed(), Blocking: len(res.Blocking), FollowUp: followUp})
 	if err != nil {
@@ -294,6 +274,41 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	}
 	fmt.Fprintf(w, "codeforge gate: PASS%s for commit %.8s.\n", coverage, commit)
 	return nil
+}
+
+// gatePanel is the part of a gate run that models answer: the jury, then settling the findings one reviewer raised,
+// then proving leads and doubted findings with tests. A replay runs it again on the recorded answers.
+func gatePanel(ctx, panelCtx context.Context, w io.Writer, repo, base, diff, brief string, reviewers []review.Reviewer, opts review.JuryOptions) (review.JuryResult, error) {
+	res, err := review.Jury(panelCtx, repo, brief, reviewers, opts)
+	if err != nil {
+		return res, err //nolint:wrapcheck // the caller wraps it as the gate's error
+	}
+	res.Suspects = review.Suspects(res.Should, diff)
+	// Findings only one reviewer raised are settled with a second run and a check by the other family, on a fresh
+	// agent clock that still ends before the review's work deadline.
+	settleCtx, stopSettle := context.WithDeadline(ctx, review.AgentEnd(ctx))
+	var s review.Settlement
+	res, s = review.Settle(settleCtx, repo, brief, reviewers, res, opts)
+	stopSettle()
+	// Settling may doubt every finding of a jury where one reviewer gave no verdict; one verdict cannot pass the gate.
+	if res.Passed() && !res.Quorate() {
+		err = fmt.Errorf("%w after settling its findings", review.ErrNoQuorum)
+	}
+	if s.Ran {
+		fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
+			s.Lone, s.Confirmed, s.Doubted, s.Added)
+	}
+	// Leads and doubted findings get a failing test asked for; one that fails on the change and not on its base
+	// blocks. The tests run in a sandbox with no network that cannot write to the repository.
+	proveCtx, stopProve := context.WithDeadline(ctx, review.WorkDeadline(ctx))
+	var pr review.Proof
+	res, pr = review.Prove(proveCtx, repo, base, brief, reviewers[0], review.SandboxedGo(ctx), res, opts)
+	stopProve()
+	if pr.Ran {
+		fmt.Fprintf(w, "codeforge gate: asked for tests for %d unconfirmed findings; %d compiled and %d proved a bug the change brings\n",
+			pr.Tried, pr.Written, pr.Proven)
+	}
+	return res, err
 }
 
 // reviewerFor picks the reviewer for a tier: the light model for docs when one is set, else the normal reviewer.

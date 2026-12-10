@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	errGateUsage   = errors.New("usage: codeforge gate [accept PATH:LINE [REASON...] | unaccept PATH:LINE | accepted | reset]")
+	errGateUsage   = errors.New("usage: codeforge gate [--replay RECORD|last | accept PATH:LINE [REASON...] | unaccept PATH:LINE | accepted | reset]")
 	errNoFailedRun = errors.New("gate: no failed gate run on this branch to accept a finding from")
 	errNotAccepted = errors.New("gate: no accepted finding there; `codeforge gate accepted` lists them")
 )

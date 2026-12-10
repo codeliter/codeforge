@@ -114,7 +114,7 @@ func Run(ctx context.Context, args []string) error {
 	}
 
 	// The gate's own state (accepted findings, the run cap) needs no models or Empryo: only the repository and the branch.
-	if first(args) == "gate" && len(args) > 1 {
+	if first(args) == "gate" && len(args) > 1 && args[1] != "--replay" {
 		return runGateCommand(ctx, home, args[1:], os.Stdout)
 	}
 	// So are the findings accepted on a PR: they live in the record of the user's posted review.

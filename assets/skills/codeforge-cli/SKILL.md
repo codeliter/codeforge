@@ -8,7 +8,7 @@ description: Everything the codeforge CLI can do and which commands you may run 
 `codeforge help --all` prints every command and flag and is allowed in every mode: read it rather than guess a flag. Run codeforge commands in the shell, from the repository.
 
 ## You run these
-- **Review of local work:** `codeforge gate` (one reviewer for simple changes, the jury for risky ones; stops after 3 failed runs on a branch). `codeforge gate accepted` lists accepted findings.
+- **Review of local work:** `codeforge gate` (one reviewer for simple changes, the jury for risky ones; stops after 3 failed runs on a branch). `codeforge gate accepted` lists accepted findings. Every gate run is recorded; `codeforge gate --replay last` (or the path it prints) runs it again on the recorded answers, with no model call, and says whether the result is the same.
 - **Review of a PR:** `codeforge review <PR> --headless` from a work or chat session. `codeforge review accepted <PR>` lists accepted findings.
 - **Review feedback on the user's PR:** `codeforge respond --print` prints the open threads to judge, fix or push back on.
 - **Commands that must wait:** `codeforge job add [--name N] [--at TIME] [--until 'CMD']... [--while 'CMD']... [--hold DUR] -- COMMAND`. Never sleep or poll in the shell. `--at` is the earliest start (`02:00`, `+90m`); every `--until` must exit 0 first, for `--hold` if given; a failing `--while` cancels the job. Then `codeforge job wait ID` as a background command, which ends with the result. Also `job list`, `job show ID`, `job log ID`, `job cancel ID`. A job outlives the session and posts its result back into it. A job may only run what you could run directly.
