@@ -226,8 +226,12 @@ func restoreMode(ctx context.Context, home, explicit string, args []string) (str
 	prefix := id
 	id, err = resolveResumeID(wd, id)
 	if err != nil {
-		if elsewhere := sessionElsewhere(ctx, s, prefix, wd); elsewhere != "" {
-			return "", true, fmt.Errorf("%w: %s is a session of %s; run codeforge --cwd '%s' --resume %s", errSessionElsewhere, prefix, elsewhere, elsewhere, prefix)
+		// Only a session missing here may be elsewhere: an ambiguous prefix stays an ambiguity, never a hint to another
+		// repository's session.
+		if errors.Is(err, errSessionMissing) {
+			if elsewhere := sessionElsewhere(ctx, s, prefix, wd); elsewhere != "" {
+				return "", true, fmt.Errorf("%w: %s is a session of %s; run codeforge --cwd %s --resume %s", errSessionElsewhere, prefix, elsewhere, shellQuote(elsewhere), prefix)
+			}
 		}
 		return "", true, err
 	}

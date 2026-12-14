@@ -22,8 +22,8 @@ func TestShowGateResult(t *testing.T) {
 		chip     string
 		tone     string
 	}{
-		{"a pass", true, 0, nil, "gate ✓ pass · 13:05", "success"},
-		{"blocking findings", false, 3, nil, "gate ✗ 3 blocking · 13:05", "danger"},
+		{"a pass", true, 0, nil, "gate ✓ pass · 13:05", "ok"},
+		{"blocking findings", false, 3, nil, "gate ✗ 3 blocking · 13:05", "error"},
 		{"no verdict", false, 0, review.ErrNoQuorum, "gate ? incomplete · 13:05", "warn"},
 		{"a pass whose tests did not finish", true, 0, review.ErrTestsUnfinished, "gate ? incomplete · 13:05", "warn"},
 	}
@@ -50,6 +50,7 @@ func TestShowGateResult(t *testing.T) {
 			require.Equal(t, []string{launchMarker}, morph.When.Env, "only sessions codeforge starts show it")
 			require.Equal(t, tt.chip, morph.Chrome.Project.Chip)
 			require.Equal(t, tt.tone, morph.Chrome.Project.Tone)
+			require.Contains(t, []string{"neutral", "ok", "warn", "error", "accent"}, morph.Chrome.Project.Tone, "a tone Empryo accepts")
 		})
 	}
 }

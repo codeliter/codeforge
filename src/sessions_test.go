@@ -190,7 +190,15 @@ func TestResume_FromAnotherRepositoryNamesWhereTheSessionIs(t *testing.T) {
 	t.Chdir(elsewhere)
 	_, _, err = restoreMode(t.Context(), home, "", []string{"--resume", "0ee7198b"})
 	require.ErrorIs(t, err, errSessionElsewhere)
-	require.Contains(t, err.Error(), "codeforge --cwd '"+repo+"' --resume 0ee7198b")
+	require.Contains(t, err.Error(), "codeforge --cwd "+shellQuote(repo)+" --resume 0ee7198b")
+
+	// Two sessions here share the prefix: that is an ambiguity, even though another repository also has one.
+	t.Chdir(repo)
+	historicalSession(t, elsewhere, "0ee7198b-other")
+	historicalSession(t, repo, "0ee7198b-second")
+	_, _, err = restoreMode(t.Context(), home, "", []string{"--resume", "0ee7198b"})
+	require.ErrorIs(t, err, errSessionArgs)
+	require.NotErrorIs(t, err, errSessionElsewhere)
 
 	_, _, err = restoreMode(t.Context(), home, "", []string{"--resume", "ffff"})
 	require.ErrorIs(t, err, errSessionMissing, "an unknown ID stays missing")

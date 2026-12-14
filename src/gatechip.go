@@ -17,16 +17,17 @@ const gateChipRel = ".empryo/morphs/codeforge-gate.json"
 // morphRuntime is the Empryo morph format the chip is written in (Empryo 4).
 const morphRuntime = 3
 
-// gateChipText says what the last gate run found, in a few words, and the tone Empryo draws it in.
+// gateChipText says what the last gate run found, in a few words, and the tone Empryo draws it in: one of the tones
+// Empryo 4 accepts (neutral, ok, warn, error, accent), since an unknown one is dropped.
 func gateChipText(passed bool, blocking int, runErr error, at time.Time) (text, tone string) {
 	when := at.Format("15:04")
 	switch {
 	case runErr != nil:
 		return "gate ? incomplete · " + when, "warn"
 	case passed:
-		return "gate ✓ pass · " + when, "success"
+		return "gate ✓ pass · " + when, "ok"
 	default:
-		return fmt.Sprintf("gate ✗ %d blocking · %s", blocking, when), "danger"
+		return fmt.Sprintf("gate ✗ %d blocking · %s", blocking, when), "error"
 	}
 }
 
