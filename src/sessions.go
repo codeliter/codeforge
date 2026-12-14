@@ -24,6 +24,9 @@ var (
 	errSessionRepo     = errors.New("session belongs to a different repository or workspace")
 	errSessionMissing  = errors.New("empryo session is missing or unreadable; refusing to start a fresh session")
 	errSessionOverride = errors.New("session mode/profile cannot override the original Codeforge launch")
+	// errSessionElsewhere is a session ID this directory does not have but another repository does: Empryo keeps a
+	// session in the folder it ran in, so it resumes only from there.
+	errSessionElsewhere = errors.New("the session is in another repository")
 )
 
 func sessionID(args []string) (string, bool, error) {
@@ -144,6 +147,29 @@ func resolveResumeID(wd, prefix string) (string, error) {
 	return match, nil
 }
 
+// sessionElsewhere names the repository of the one Codeforge session whose ID starts with prefix, when that is not wd
+// and its Empryo session is there; "" when there is none or more than one.
+func sessionElsewhere(ctx context.Context, s *store.Store, prefix, wd string) string {
+	all, err := s.Sessions(ctx)
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, saved := range all {
+		if !strings.HasPrefix(saved.ID, prefix) || saved.Repository == "" || saved.Repository == wd {
+			continue
+		}
+		if _, err := resolveResumeID(saved.Repository, saved.ID); err != nil {
+			continue
+		}
+		if found != "" && found != saved.Repository {
+			return ""
+		}
+		found = saved.Repository
+	}
+	return found
+}
+
 func historicalMode(wd, id string) string {
 	f, err := os.Open(filepath.Join(wd, ".empryo", "sessions", id, "meta.json"))
 	if err != nil {
@@ -197,8 +223,12 @@ func restoreMode(ctx context.Context, home, explicit string, args []string) (str
 		return "", true, err
 	}
 	defer func() { _ = s.Close() }()
+	prefix := id
 	id, err = resolveResumeID(wd, id)
 	if err != nil {
+		if elsewhere := sessionElsewhere(ctx, s, prefix, wd); elsewhere != "" {
+			return "", true, fmt.Errorf("%w: %s is a session of %s; run codeforge --cwd '%s' --resume %s", errSessionElsewhere, prefix, elsewhere, elsewhere, prefix)
+		}
 		return "", true, err
 	}
 	saved, err := s.Get(ctx, id)

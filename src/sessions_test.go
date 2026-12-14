@@ -176,6 +176,26 @@ func TestResume_MissingAndMismatchedRepositories(t *testing.T) {
 	require.ErrorIs(t, err, errSessionMissing)
 }
 
+func TestResume_FromAnotherRepositoryNamesWhereTheSessionIs(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := t.TempDir()
+	t.Chdir(repo)
+	_, err = persistSession(t.Context(), home, modeWork, []string{"--session-id", "0ee7198b-6af5"})
+	require.NoError(t, err)
+	historicalSession(t, repo, "0ee7198b-6af5")
+
+	elsewhere, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Chdir(elsewhere)
+	_, _, err = restoreMode(t.Context(), home, "", []string{"--resume", "0ee7198b"})
+	require.ErrorIs(t, err, errSessionElsewhere)
+	require.Contains(t, err.Error(), "codeforge --cwd '"+repo+"' --resume 0ee7198b")
+
+	_, _, err = restoreMode(t.Context(), home, "", []string{"--resume", "ffff"})
+	require.ErrorIs(t, err, errSessionMissing, "an unknown ID stays missing")
+}
+
 func TestSessionFlags_InvalidAndConflicting(t *testing.T) {
 	for _, args := range [][]string{{"--resume"}, {"--session="}, {"-s", "../escape"}, {"--resume", "--plan"}, {"--resume", "id", "--session-id", "new"}, {"--resume", "a", "-s", "b"}} {
 		_, _, err := sessionID(args)
