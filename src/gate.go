@@ -1,6 +1,7 @@
 package src
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -203,6 +204,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	// Verdicts are saved below under what answered now, which is what the next run's key will hold.
 	maps.Copy(resolved, usage.resolved())
 	resolutions.Save(resolved, time.Now())
+	// Tests that did not finish leave the run without a verdict, whatever the reviewers said.
+	if cerr := showGateResult(repo, err == nil && res.Passed(), len(res.Blocking), cmp.Or(err, testsErr), time.Now()); cerr != nil {
+		fmt.Fprintln(w, "codeforge gate: could not show the result in Empryo:", cerr)
+	}
 	usage.record(gateRecord{At: time.Now(), Tier: tier.Name, Models: models, Files: len(packed.Files), Brief: len(brief),
 		Elapsed: time.Since(start).Seconds(), Passed: err == nil && res.Passed(), Blocking: len(res.Blocking), FollowUp: followUp})
 	if err != nil {
