@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 3,
+  "runtime": 3,
+  "minRuntime": 3,
+  "version": "1.0.0",
+  "id": "codeforge-work",
+  "name": "Codeforge · Work",
+  "description": "Shows that Codeforge runs this session: tasks through implementation and verification.",
+  "fallbackText": "Codeforge · work",
+  "when": {
+    "env": [
+      "CODEFORGE_UI_WORK"
+    ]
+  },
+  "chrome": {
+    "project": {
+      "chip": "Codeforge",
+      "tone": "accent"
+    },
+    "tab": {
+      "badge": "work",
+      "tone": "accent"
+    }
+  }
+}

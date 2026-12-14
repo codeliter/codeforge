@@ -4,7 +4,7 @@ import "embed"
 
 // Profile is synced into ~/.empryo on every launch: profiles, skills and the Codeforge themes.
 //
-//go:embed agents skills themes
+//go:embed agents skills themes morphs
 var Profile embed.FS
 
 //go:embed personas

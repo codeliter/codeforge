@@ -2,12 +2,16 @@ package src
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/codeliter/codeforge/assets"
 )
 
 func sessionDirs(t *testing.T, ids ...string) string {
@@ -120,6 +124,31 @@ func TestLaunchCommand_SetsLaunchMarker(t *testing.T) {
 	_, env, err := launchCommand(t.Context(), t.TempDir(), "/not-an-executable", modeChat, []string{"--session-id", "abcdef12"})
 	require.NoError(t, err)
 	require.Contains(t, env, launchMarker+"=1")
+}
+
+// Each mode's Codeforge morph (assets/morphs) wakes on the variable the launch sets for that mode, and on no other: the
+// chip and badge show in sessions codeforge starts, with the right mode, and nowhere else.
+func TestLaunchCommand_WakesTheModesMorph(t *testing.T) {
+	t.Setenv("CODEFORGE_UI_REVIEW", "1") // left over from an outer session; must not show the wrong badge
+	for _, mode := range []string{modeChat, modeWork, modeTicket} {
+		_, env, err := launchCommand(t.Context(), t.TempDir(), "/not-an-executable", mode, []string{"--session-id", "abcdef1" + mode[:1]})
+		require.NoError(t, err)
+		require.Contains(t, env, uiEnv(mode)+"=1", mode)
+		require.NotContains(t, env, "CODEFORGE_UI_REVIEW=1", mode)
+	}
+	for _, mode := range append(slices.Clone(modes), "respond") {
+		raw, err := assets.Profile.ReadFile("morphs/codeforge-" + mode + ".json")
+		require.NoError(t, err, mode)
+		var morph struct {
+			ID   string `json:"id"`
+			When struct {
+				Env []string `json:"env"`
+			} `json:"when"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &morph), mode)
+		require.Equal(t, "codeforge-"+mode, morph.ID)
+		require.Equal(t, []string{uiEnv(mode)}, morph.When.Env, mode)
+	}
 }
 
 func TestSessionHasActivity(t *testing.T) {

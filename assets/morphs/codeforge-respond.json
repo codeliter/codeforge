@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 3,
+  "runtime": 3,
+  "minRuntime": 3,
+  "version": "1.0.0",
+  "id": "codeforge-respond",
+  "name": "Codeforge · Respond",
+  "description": "Shows that Codeforge runs this session: answering review comments on your pr.",
+  "fallbackText": "Codeforge · respond",
+  "when": {
+    "env": [
+      "CODEFORGE_UI_RESPOND"
+    ]
+  },
+  "chrome": {
+    "project": {
+      "chip": "Codeforge",
+      "tone": "accent"
+    },
+    "tab": {
+      "badge": "respond",
+      "tone": "accent"
+    }
+  }
+}

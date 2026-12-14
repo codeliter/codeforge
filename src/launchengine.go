@@ -115,6 +115,10 @@ func launchCommand(ctx context.Context, home, bin, mode string, args []string) (
 	nested := os.Getenv(launchMarker) == "1"
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, humanLaunchMarker+"=") })
 	env = append(env, "EMPRYO_HOOK_ENV=CODEFORGE_*", launchMarker+"=1", "CODEFORGE_RESUME_HINT=launcher", modeEnv+"="+mode)
+	// The Codeforge morphs (assets/morphs) wake on this name: Empryo shows a morph's chips only while the variable its
+	// when.env names is set, so the "Codeforge" chip and the mode badge appear in the sessions codeforge starts, and
+	// in no other Empryo session.
+	env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, uiEnvPrefix) }), uiEnv(mode)+"=1")
 	if humanLaunch(interactive(), nested) {
 		env = append(env, humanLaunchMarker+"=1")
 	}
@@ -136,6 +140,16 @@ func launchCommand(ctx context.Context, home, bin, mode string, args []string) (
 	}
 	argv = append(argv[:len(argv)-len(args)], savedArgs...)
 	return argv, env, nil
+}
+
+// uiEnvPrefix starts the variables the Codeforge morphs wake on, one per mode: CODEFORGE_UI_WORK and so on.
+const uiEnvPrefix = "CODEFORGE_UI_"
+
+func uiEnv(mode string) string {
+	if mode == "start" {
+		mode = modeTicket
+	}
+	return uiEnvPrefix + strings.ToUpper(mode)
 }
 
 func modeArgs(ctx context.Context, bin string, cfg config.Config, cmd string, args []string) (string, []string, error) {
