@@ -149,6 +149,28 @@ func TestSessionFacts_AnswersCountOnlyFromTheirQuestion(t *testing.T) {
 	require.True(t, facts.ExpertGranted)
 }
 
+// Empryo 4's Mito can answer a lane's question for the owner. The engine words that answer differently from a pick
+// ("Answer from Mito, on the owner's behalf. The owner has not confirmed it, ... Selected: push"), and it must never
+// stand in for the user's own Commit and push.
+func TestSessionFacts_AnAnswerOnTheOwnersBehalfIsNoPick(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "answers.jsonl")
+	delegated := "Answer from Mito, on the owner's behalf. The owner has not confirmed it, so it approves nothing on your " +
+		"ask-first list: no push, merge, deploy, post or message, no deleting work git cannot bring back or unmerged branches. Selected: push"
+	answer, err := json.Marshal(delegated)
+	require.NoError(t, err)
+	log := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"options":[{"label":"Commit and push","value":"push"}]}}` + "\n" +
+		`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":` + string(answer) + `}}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
+	answers, ok := WalkthroughAnswers(path)
+	require.True(t, ok)
+	commit, push := CommitAllowed(answers)
+	require.False(t, commit)
+	require.False(t, push)
+	facts, _ := ReadSessionFacts(path)
+	require.False(t, PostAllowed(facts.Answers))
+	require.NotContains(t, facts.Answers, "push")
+}
+
 func TestSessionFacts_PlanAndExpert(t *testing.T) {
 	facts, ok := ReadSessionFacts(transcript(t, "ask:go", "ask:stop"))
 	require.True(t, ok)
