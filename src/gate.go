@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -129,9 +130,13 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	// engine that ran it. The model is keyed by the name asked for; Empryo does not yet report the snapshot it resolved.
 	rubric := review.CacheKey(assets.Gate, review.VerdictInstructions, review.DoubtRule, tier.Name, strconv.FormatBool(followUp),
 		review.CacheKey(brief), fmt.Sprintf("%+v %+v", timed, timed.Juror()), empryoVersion(ctx, bin))
+	// The model that really answered last time is part of a verdict's key, so a name the provider moved to a newer
+	// snapshot stops matching verdicts of the old one.
+	resolutions := review.Resolutions{Dir: filepath.Join(config.Dir(home), "review-cache")}
+	resolved := resolutions.Load(time.Now())
 	opts := review.JuryOptions{
 		Cache:    &review.Cache{Dir: filepath.Join(config.Dir(home), "review-cache")},
-		CacheKey: func(model string) string { return review.CacheKey(tree, model, rubric) },
+		CacheKey: func(model string) string { return review.CacheKey(tree, model, resolved[model], rubric) },
 		// Every reviewer finishes: cancelling the others at the first blocker is why findings arrived one round at a time.
 		StopEarly: false,
 		Now:       time.Now(),
@@ -194,7 +199,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	fmt.Fprintf(w, "codeforge gate: done in %s; %s\n", time.Since(start).Round(time.Second), usage.totals())
 	saveGateRecord(home, w, review.GateRecord{At: start, Repo: repo, Tree: tree, Base: local.Base, Tier: tier.Name, Models: models,
 		Engine: empryoVersion(ctx, bin), Brief: brief, Diff: local.Diff, Files: local.Files, Calls: recorder.Calls(), Hits: recorder.Hits(),
-		Passed: err == nil && res.Passed(), Blocked: res.Blocking})
+		Passed: err == nil && res.Passed(), Blocked: res.Blocking, Resolved: usage.resolved()})
+	// Verdicts are saved below under what answered now, which is what the next run's key will hold.
+	maps.Copy(resolved, usage.resolved())
+	resolutions.Save(resolved, time.Now())
 	usage.record(gateRecord{At: time.Now(), Tier: tier.Name, Models: models, Files: len(packed.Files), Brief: len(brief),
 		Elapsed: time.Since(start).Seconds(), Passed: err == nil && res.Passed(), Blocking: len(res.Blocking), FollowUp: followUp})
 	if err != nil {

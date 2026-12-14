@@ -1,3 +1,4 @@
+//nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
 package src
 
 import (
@@ -29,15 +30,16 @@ func (g *gateUsage) add(u effort.Usage) {
 }
 
 type usageTotals struct {
-	Calls      int     `json:"Calls"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Input      int     `json:"Input"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Output     int     `json:"Output"`     //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	CacheRead  int     `json:"CacheRead"`  //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	CacheWrite int     `json:"CacheWrite"` //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Steps      int     `json:"Steps"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Cost       float64 `json:"Cost"`       //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
+	Calls      int     `json:"Calls"`
+	Input      int     `json:"Input"`
+	Output     int     `json:"Output"`
+	CacheRead  int     `json:"CacheRead"`
+	CacheWrite int     `json:"CacheWrite"`
+	Steps      int     `json:"Steps"`
+	Cost       float64 `json:"Cost"`
+	Reasoning  int     `json:"Reasoning"`
 	// Models counts calls per model, so a record shows which models it actually paid for.
-	Models map[string]int `json:"Models"` //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
+	Models map[string]int `json:"Models"`
 }
 
 func (g *gateUsage) totals() usageTotals {
@@ -53,14 +55,32 @@ func (g *gateUsage) totals() usageTotals {
 		t.CacheWrite += u.CacheWrite
 		t.Steps += u.Steps
 		t.Cost += u.Cost
+		t.Reasoning += u.Reasoning
 		t.Models[u.Model]++
 	}
 	return t
 }
 
 func (t usageTotals) String() string {
-	return fmt.Sprintf("%d model calls, %d steps, %d input + %d cached-read + %d output tokens, cost %.4f",
-		t.Calls, t.Steps, t.Input, t.CacheRead, t.Output, t.Cost)
+	reasoning := ""
+	if t.Reasoning > 0 {
+		reasoning = fmt.Sprintf(" (%d of them reasoning)", t.Reasoning)
+	}
+	return fmt.Sprintf("%d model calls, %d steps, %d input + %d cached-read + %d output tokens%s, cost %.4f",
+		t.Calls, t.Steps, t.Input, t.CacheRead, t.Output, reasoning, t.Cost)
+}
+
+// resolved returns, for each model name asked for, the model the engine reported answering last.
+func (g *gateUsage) resolved() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[string]string{}
+	for _, u := range g.calls {
+		if u.Resolved != "" {
+			out[u.Model] = u.Resolved
+		}
+	}
+	return out
 }
 
 type gateRecord struct {
@@ -68,11 +88,11 @@ type gateRecord struct {
 	Tier     string         `json:"tier"`
 	Models   []string       `json:"models"`
 	Files    int            `json:"files"`
-	Brief    int            `json:"briefBytes"`     //nolint:tagliatelle // Read by scripts/gate-cost.sh.
-	Elapsed  float64        `json:"elapsedSeconds"` //nolint:tagliatelle // Read by scripts/gate-cost.sh.
+	Brief    int            `json:"briefBytes"`
+	Elapsed  float64        `json:"elapsedSeconds"`
 	Passed   bool           `json:"passed"`
 	Blocking int            `json:"blocking"`
-	FollowUp bool           `json:"followUp"` //nolint:tagliatelle // Read by scripts/gate-cost.sh.
+	FollowUp bool           `json:"followUp"`
 	Totals   usageTotals    `json:"totals"`
 	Calls    []effort.Usage `json:"calls"`
 }

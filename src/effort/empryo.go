@@ -1,3 +1,4 @@
+//nolint:tagliatelle // Usage keys are read by scripts/gate-cost.sh; result keys are the engine's.
 package effort
 
 import (
@@ -22,14 +23,18 @@ var errEmpryo = errors.New("empryo run failed")
 // Usage is what one headless Empryo call spent, as the engine reports it.
 // The JSON keys keep the field names, which scripts/gate-cost.sh reads from usage lines.
 type Usage struct {
-	Model      string        `json:"Model"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Input      int           `json:"Input"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Output     int           `json:"Output"`     //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	CacheRead  int           `json:"CacheRead"`  //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	CacheWrite int           `json:"CacheWrite"` //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Steps      int           `json:"Steps"`      //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Cost       float64       `json:"Cost"`       //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
-	Duration   time.Duration `json:"Duration"`   //nolint:tagliatelle // Keys read by scripts/gate-cost.sh.
+	Model      string        `json:"Model"`
+	Input      int           `json:"Input"`
+	Output     int           `json:"Output"`
+	CacheRead  int           `json:"CacheRead"`
+	CacheWrite int           `json:"CacheWrite"`
+	Steps      int           `json:"Steps"`
+	Cost       float64       `json:"Cost"`
+	Duration   time.Duration `json:"Duration"`
+	// Reasoning is the thinking tokens the engine reports (Empryo 4 and later); providers bill them as output.
+	Reasoning int `json:"Reasoning,omitempty"`
+	// Resolved is the provider/model that actually answered, when the engine says (Empryo 4 and later).
+	Resolved string `json:"Resolved,omitempty"`
 }
 
 // UsageOf reads the usage block of an Empryo --json result.
@@ -38,7 +43,19 @@ func UsageOf(model string, res EmpryoResult) Usage {
 		Model: model, Input: res.Tokens.Input, Output: res.Tokens.Output,
 		CacheRead: res.Tokens.CacheRead, CacheWrite: res.Tokens.CacheWrite,
 		Steps: res.Steps, Cost: res.Cost, Duration: time.Duration(res.DurationMS) * time.Millisecond,
+		Reasoning: res.Tokens.Reasoning, Resolved: res.Resolved(),
 	}
+}
+
+// Resolved is the provider/model that answered, or "" when the engine did not report it.
+func (res EmpryoResult) Resolved() string {
+	if res.ResolvedModel == nil || res.ResolvedModel.ID == "" {
+		return ""
+	}
+	if res.ResolvedModel.Provider == "" {
+		return res.ResolvedModel.ID
+	}
+	return res.ResolvedModel.Provider + "/" + res.ResolvedModel.ID
 }
 
 // EmpryoResult is the part of Empryo's --json output codeforge reads.
@@ -52,9 +69,17 @@ type EmpryoResult struct {
 	Tokens     struct {
 		Input      int `json:"input"`
 		Output     int `json:"output"`
-		CacheRead  int `json:"cacheRead"`  //nolint:tagliatelle // The engine's result keys.
-		CacheWrite int `json:"cacheWrite"` //nolint:tagliatelle // The engine's result keys.
+		CacheRead  int `json:"cacheRead"`
+		CacheWrite int `json:"cacheWrite"`
+		Reasoning  int `json:"reasoning"`
 	} `json:"tokens"`
+	// ResolvedModel names the model that really answered (Empryo 4 and later); nil on older engines.
+	ResolvedModel *struct {
+		Provider string `json:"provider"`
+		ID       string `json:"id"`
+	} `json:"resolvedModel"`
+	// Structured is the answer as JSON matching --response-schema, when one was given and the engine produced it.
+	Structured json.RawMessage `json:"structured"`
 }
 
 // EmpryoJudge runs a single headless Empryo turn with no profile, repo map or tools context.

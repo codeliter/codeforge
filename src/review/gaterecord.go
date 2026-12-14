@@ -43,8 +43,10 @@ type GateRecord struct {
 	Engine string    `json:"engine"`
 	Brief  string    `json:"brief"`
 	Diff   string    `json:"diff"`
-	Files  []string  `json:"files"`
-	Calls  []Call    `json:"calls"`
+	// Resolved is the model that really answered for each name asked for, when the engine reported it.
+	Resolved map[string]string `json:"resolved,omitempty"`
+	Files    []string          `json:"files"`
+	Calls    []Call            `json:"calls"`
 	// Hits are the answers the run took from the verdict cache instead of asking, by the name they were cached under.
 	Hits    map[string]Verdict `json:"hits,omitempty"`
 	Passed  bool               `json:"passed"`

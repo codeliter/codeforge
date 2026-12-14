@@ -104,6 +104,7 @@ func TestEvalLargeStability(t *testing.T) {
 		}
 		s.Steps++
 		s.Input, s.CacheRead, s.CacheWrite, s.Output = s.Input+u.Input, s.CacheRead+u.CacheRead, s.CacheWrite+u.CacheWrite, s.Output+u.Output
+		s.Reasoning, s.Cost = s.Reasoning+u.Reasoning, s.Cost+u.Cost
 	}
 	for _, c := range cases {
 		dir, defects, ok := buildLargeRepo(t, c)
@@ -262,8 +263,8 @@ func TestEvalLargeStability(t *testing.T) {
 	fmt.Fprintf(&report, "\nlone findings settling did not run on: %d", unsettled)
 	for _, m := range slices.Sorted(maps.Keys(spent)) {
 		s := spent[m]
-		fmt.Fprintf(&report, "\ntokens %-40s %d calls, per call: %d input + %d cache read + %d cache write + %d output", m, s.Steps,
-			s.Input/s.Steps, s.CacheRead/s.Steps, s.CacheWrite/s.Steps, s.Output/s.Steps)
+		fmt.Fprintf(&report, "\ntokens %-40s %d calls, per call: %d input + %d cache read + %d cache write + %d output (%d reasoning); engine cost %.4f", m, s.Steps,
+			s.Input/s.Steps, s.CacheRead/s.Steps, s.CacheWrite/s.Steps, s.Output/s.Steps, s.Reasoning/s.Steps, s.Cost)
 	}
 	keys := slices.Sorted(maps.Keys(outcomes))
 	for _, k := range keys {

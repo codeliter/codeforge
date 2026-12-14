@@ -35,17 +35,17 @@ func (r EmpryoReviewer) Name() string {
 }
 
 func (r EmpryoReviewer) Review(ctx context.Context, brief string) (string, error) {
-	return r.run(ctx, brief+verdictRules(), func(out string) bool { _, err := ParseVerdict(out); return err == nil })
+	return r.run(ctx, brief+verdictRules(), verdictSchemaFile(), func(out string) bool { _, err := ParseVerdict(out); return err == nil })
 }
 
 // Ask runs the same read-only juror on a prompt that wants no verdict, such as writing a test, and returns its answer.
 func (r EmpryoReviewer) Ask(ctx context.Context, prompt string) (string, error) {
-	return r.run(ctx, prompt, func(out string) bool { return strings.TrimSpace(out) != "" })
+	return r.run(ctx, prompt, "", func(out string) bool { return strings.TrimSpace(out) != "" })
 }
 
 // run runs the juror on prompt. complete says whether an answer is whole, so a run that hit its step limit after
-// writing one is still an answer.
-func (r EmpryoReviewer) run(ctx context.Context, prompt string, complete func(string) bool) (string, error) {
+// writing one is still an answer. schema, when set, is a JSON Schema file the answer must match.
+func (r EmpryoReviewer) run(ctx context.Context, prompt, schema string, complete func(string) bool) (string, error) {
 	// The panel runs to the longest model's limit; a model without a limit of its own stops at the usual one.
 	if l := LimitFor(r.Model); l < AgentLimit {
 		var cancel context.CancelFunc
@@ -59,6 +59,9 @@ func (r EmpryoReviewer) run(ctx context.Context, prompt string, complete func(st
 	}
 	if !r.Tier.Genome {
 		args = append(args, "--no-genome")
+	}
+	if schema != "" {
+		args = append(args, "--response-schema", schema)
 	}
 	// A juror stops itself a little before the hard kill, so a slow one still hands back the text it has.
 	if d, ok := ctx.Deadline(); ok {
@@ -98,6 +101,11 @@ func (r EmpryoReviewer) run(ctx context.Context, prompt string, complete func(st
 	}
 	if r.Sink != nil {
 		r.Sink(effort.UsageOf(r.Model, res))
+	}
+	// The engine's structured answer is the verdict itself, already checked against the schema: it is handed on as
+	// the fenced block the rest of the gate reads.
+	if len(res.Structured) > 0 && string(res.Structured) != "null" {
+		res.Output = "```json\n" + string(res.Structured) + "\n```"
 	}
 	if complete(res.Output) {
 		return res.Output, nil
