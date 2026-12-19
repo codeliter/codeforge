@@ -119,6 +119,12 @@ var DefaultSecondOpinion = []string{"copilot/kimi-k3"}
 // DefaultCheckPaths are the files that decide what passes in every repository: CI and who must approve a change.
 var DefaultCheckPaths = []string{".github/workflows/", ".github/CODEOWNERS", "CODEOWNERS"}
 
+// RiskyPaths are the paths whose change always gets the risky review tier: the sensitive paths and every check path.
+// The gate and codeforge review both size a change with it, so the same change gets the same tier from either.
+func RiskyPaths(cfg Config) []string {
+	return append(slices.Clone(cfg.Review.SensitivePaths), CheckPatterns(cfg)...)
+}
+
 // CheckPatterns is every check path in force: the defaults and the configured ones.
 func CheckPatterns(cfg Config) []string {
 	out := slices.Clone(DefaultCheckPaths)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/codeliter/codeforge/src/config"
 	"github.com/codeliter/codeforge/src/guard"
+	"github.com/codeliter/codeforge/src/review"
 )
 
 // checkRepo is a Git repository in a fresh home whose global configuration adds tests/acceptance/ to the check paths.
@@ -91,6 +92,14 @@ func TestDecideChecks_NobodyToApproveRefuses(t *testing.T) {
 	require.False(t, d.Allow)
 	require.False(t, d.Ask, "a headless run is never asked")
 	require.Contains(t, d.Reason, "nobody is at a terminal")
+}
+
+func TestRiskyPaths_TheGateAndReviewSizeAlike(t *testing.T) {
+	cfg := config.Config{Review: config.ReviewConfig{SensitivePaths: []string{"auth/"}}, CheckPaths: []string{"tests/acceptance/"}}
+	got := config.RiskyPaths(cfg)
+	require.Subset(t, got, []string{"auth/", "tests/acceptance/", ".github/workflows/", "CODEOWNERS"})
+	tier, _ := review.RaiseForPaths(review.TierSmall, "", []string{".github/workflows/ci.yml"}, got)
+	require.Equal(t, review.TierRisky.Name, tier.Name, "a change to CI is risky in codeforge review as in the gate")
 }
 
 func TestCheckPaths_AProjectAddsButNeverRemoves(t *testing.T) {

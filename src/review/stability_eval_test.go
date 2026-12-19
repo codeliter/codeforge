@@ -86,6 +86,9 @@ func TestEvalLargeStability(t *testing.T) {
 	var settled Settlement
 	var proved Proof
 	provedDefects, provedOther, testsRead := 0, 0, 0
+	// Proof tests start a sandbox of their own, which macOS refuses inside codeforge's work sandbox: run there, every
+	// proof would fail and the eval would report fewer proved defects than the gate finds.
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own; run the eval from a terminal")
 	gorun := SandboxedGo(t.Context())
 	var mu sync.Mutex
 	var report strings.Builder

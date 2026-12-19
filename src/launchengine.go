@@ -168,7 +168,10 @@ func modeArgs(ctx context.Context, bin string, cfg config.Config, cmd string, ar
 	var err error
 	switch cmd {
 	case modeReview:
-		args, err = reviewArgs(ctx, bin, cfg.Review, judgesFor(bin, cfg.Judges, nil), jurorsFor(bin), args)
+		// The review sizes a change on the same paths as the gate, check paths included.
+		rc := cfg.Review
+		rc.SensitivePaths = config.RiskyPaths(cfg)
+		args, err = reviewArgs(ctx, bin, rc, judgesFor(bin, cfg.Judges, nil), jurorsFor(bin), args)
 		return modeReview, args, err
 	case modeWork:
 		args, err = taskArgs(cfg, args)
