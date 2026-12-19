@@ -52,7 +52,47 @@ func TestHelp(t *testing.T) {
 }
 
 func TestSandboxProfile(t *testing.T) {
-	p := sandboxProfile(`/r/my "repo"`)
+	p := sandboxProfile(`/r/my "repo"`, "/Users/me")
 	require.Contains(t, p, `(deny file-write* (subpath "/r/my \"repo\""))`)
 	require.True(t, strings.Index(p, "deny") < strings.Index(p, `allow file-write*`), "the .empryo allow comes last so it wins")
+	require.Contains(t, p, `(deny file-read* (subpath "/Users/me/.ssh"))`)
+	require.Less(t, strings.Index(p, `(subpath "/Users/me/.ssh")`), strings.Index(p, `(literal "/Users/me/.ssh/known_hosts")`),
+		"known_hosts is allowed after the .ssh deny so git over SSH keeps working")
+	require.Less(t, strings.Index(p, envFile), strings.Index(p, envExample), "a .env template is allowed after the .env deny")
+	require.NotContains(t, p, ".aws", "a provider may sign in with ~/.aws")
+	require.NotContains(t, sandboxProfile("/r", ""), "/.ssh", "no home, no home rules")
+}
+
+// TestSandboxProfileRefusesSecrets runs the profile through sandbox-exec: a command in it cannot read a .env file or an
+// SSH key, but still reads the repository, a .env template and known_hosts.
+func TestSandboxProfileRefusesSecrets(t *testing.T) {
+	if _, err := os.Stat(sandboxExec); err != nil {
+		t.Skip("needs macOS sandbox-exec")
+	}
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	files := map[string]bool{
+		filepath.Join(repo, ".env"):                false,
+		filepath.Join(repo, "sub", ".env.local"):   false,
+		filepath.Join(home, ".ssh", "id_ed25519"):  false,
+		filepath.Join(home, ".netrc"):              false,
+		filepath.Join(repo, "main.go"):             true,
+		filepath.Join(repo, ".env.example"):        true,
+		filepath.Join(home, ".ssh", "known_hosts"): true,
+		filepath.Join(home, ".aws", "config"):      true,
+	}
+	for f := range files {
+		require.NoError(t, os.MkdirAll(filepath.Dir(f), privateDir))
+		require.NoError(t, os.WriteFile(f, []byte("x"), 0o600))
+	}
+	for f, readable := range files {
+		err := exec.CommandContext(t.Context(), sandboxExec, "-p", sandboxProfile(repo, home), "cat", f).Run()
+		if readable {
+			require.NoError(t, err, "%s stays readable", f)
+		} else {
+			require.Error(t, err, "%s is refused", f)
+		}
+	}
 }

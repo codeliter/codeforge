@@ -40,15 +40,54 @@ func readOnlyRepo(ctx context.Context, argv []string) ([]string, error) {
 		return nil, fmt.Errorf("resolving repository: %w", err)
 	}
 
-	return append([]string{sandboxExec, "-p", sandboxProfile(repo)}, argv...), nil
+	return append([]string{sandboxExec, "-p", sandboxProfile(repo, homeDir())}, argv...), nil
 }
 
-// sandboxProfile is a Seatbelt policy; for file writes the last matching rule wins.
-func sandboxProfile(repo string) string {
+// secretHomePaths are the files under the home directory that hold keys a read-only engine has no use for: SSH and GPG
+// keys, and the logins of netrc, Docker and Kubernetes. ~/.aws and gcloud stay readable, because a model provider such
+// as Bedrock may sign in with them.
+var secretHomePaths = []string{".ssh", ".gnupg", ".netrc", ".docker/config.json", ".kube"}
+
+// sshPublicFiles stay readable so git over SSH still works through the ssh agent, which holds the keys itself.
+var sshPublicFiles = []string{".ssh/known_hosts", ".ssh/config"}
+
+// envFile matches a dotenv file anywhere, and envExample the templates beside it that hold no secrets.
+const (
+	envFile    = `/\.env(\.[^/]*)?$`
+	envExample = `/\.env\.(example|sample|template|dist)$`
+)
+
+// sandboxProfile is a Seatbelt policy: the engine may not write the repository (except Empryo's .empryo state) or read
+// secrets, whichever command or dependency tries. The last matching rule wins.
+func sandboxProfile(repo, home string) string {
 	q := func(p string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"` }
-	return "(version 1)(allow default)" +
+	var b strings.Builder
+	b.WriteString("(version 1)(allow default)" +
 		"(deny file-write* (subpath " + q(repo) + "))" +
-		"(allow file-write* (subpath " + q(filepath.Join(repo, ".empryo")) + "))"
+		"(allow file-write* (subpath " + q(filepath.Join(repo, ".empryo")) + "))" +
+		`(deny file-read* (regex #"` + envFile + `"))` +
+		`(allow file-read* (regex #"` + envExample + `"))`)
+	if home != "" {
+		for _, p := range secretHomePaths {
+			b.WriteString("(deny file-read* (subpath " + q(filepath.Join(home, p)) + "))")
+		}
+		for _, p := range sshPublicFiles {
+			b.WriteString("(allow file-read* (literal " + q(filepath.Join(home, p)) + "))")
+		}
+	}
+	return b.String()
+}
+
+// homeDir is the resolved home directory, or "" when there is none, which leaves only the dotenv rule.
+func homeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(home); err == nil {
+		return r
+	}
+	return home
 }
 
 // sandboxCommand builds an exec.Cmd for a read-only juror.
@@ -57,6 +96,6 @@ func sandboxCommand(ctx context.Context, repo string, argv []string) *exec.Cmd {
 	if err != nil {
 		resolved = repo
 	}
-	full := append([]string{"-p", sandboxProfile(resolved)}, argv...)
+	full := append([]string{"-p", sandboxProfile(resolved, homeDir())}, argv...)
 	return exec.CommandContext(ctx, sandboxExec, full...)
 }
