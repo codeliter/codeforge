@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,14 +41,19 @@ func TestDecideChecks(t *testing.T) {
 		in   guard.Input
 		want string // allow, ask
 	}{
-		"editing CI asks":                         {checkCall(t, repo, "edit_file", map[string]any{"path": ".github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "ask"},
-		"editing CODEOWNERS asks":                 {checkCall(t, repo, "Write", map[string]any{}, filepath.Join(repo, ".github", "CODEOWNERS")), "ask"},
-		"a configured check path asks":            {checkCall(t, repo, "edit_file", map[string]any{}, "tests/acceptance/login_test.go"), "ask"},
-		"removing a check through the shell asks": {checkCall(t, repo, "Bash", map[string]any{"command": "rm tests/acceptance/login_test.go"}, "tests/acceptance/login_test.go"), "ask"},
-		"reading a check is free":                 {checkCall(t, repo, "read", map[string]any{}, ".github/workflows/ci.yml"), "allow"},
-		"a shell read of a check is free":         {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "allow"},
-		"other tests stay the agent's":            {checkCall(t, repo, "edit_file", map[string]any{}, "src/login_test.go"), "allow"},
-		"no paths, nothing to check":              {checkCall(t, repo, "Bash", map[string]any{"command": "go test ./..."}), "allow"},
+		"editing CI asks":                             {checkCall(t, repo, "edit_file", map[string]any{"path": ".github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "ask"},
+		"editing CODEOWNERS asks":                     {checkCall(t, repo, "Write", map[string]any{}, filepath.Join(repo, ".github", "CODEOWNERS")), "ask"},
+		"a configured check path asks":                {checkCall(t, repo, "edit_file", map[string]any{}, "tests/acceptance/login_test.go"), "ask"},
+		"removing a check through the shell asks":     {checkCall(t, repo, "Bash", map[string]any{"command": "rm tests/acceptance/login_test.go"}, "tests/acceptance/login_test.go"), "ask"},
+		"reading a check is free":                     {checkCall(t, repo, "read", map[string]any{}, ".github/workflows/ci.yml"), "allow"},
+		"a shell read of a check is free":             {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "allow"},
+		"other tests stay the agent's":                {checkCall(t, repo, "edit_file", map[string]any{}, "src/login_test.go"), "allow"},
+		"no paths, nothing to check":                  {checkCall(t, repo, "Bash", map[string]any{"command": "go test ./..."}), "allow"},
+		"a shell write Empryo lists no path for asks": {checkCall(t, repo, "Bash", map[string]any{"command": "echo x > .github/workflows/ci.yml"}), "ask"},
+		"removing a check folder asks":                {checkCall(t, repo, "Bash", map[string]any{"command": "rm -r tests/acceptance"}), "ask"},
+		"a script's edit asks":                        {checkCall(t, repo, "code_script", map[string]any{"code": "await api.edit.file('.github/workflows/ci.yml','a','b')"}), "ask"},
+		"an edit through run_tool asks":               {checkCall(t, repo, "run_tool", map[string]any{"name": "edit_file", "args": map[string]any{"path": "tests/acceptance/a_test.go"}}), "ask"},
+		"a shell read with no paths is free":          {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}), "allow"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := decideChecks(t.Context(), tc.in, false)
@@ -60,6 +66,23 @@ func TestDecideChecks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDecideChecks_AnUntrustedProjectFileKeepsTheGlobalChecks(t *testing.T) {
+	repo := checkRepo(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".codeforge"), privateDir))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".codeforge", "config.yaml"), []byte("model: x\n"), 0o600))
+	d := decideChecks(t.Context(), checkCall(t, repo, "edit_file", map[string]any{}, "tests/acceptance/login_test.go"), false)
+	require.True(t, d.Ask, "a project file nobody trusted must not free the global check paths: %+v", d)
+}
+
+func TestDecideChecks_CaseDoesNotHideACheckOnMacOS(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only the macOS file system ignores case")
+	}
+	repo := checkRepo(t)
+	d := decideChecks(t.Context(), checkCall(t, repo, "edit_file", map[string]any{}, ".GitHub/Workflows/ci.yml"), false)
+	require.True(t, d.Ask, "%+v", d)
 }
 
 func TestDecideChecks_NobodyToApproveRefuses(t *testing.T) {

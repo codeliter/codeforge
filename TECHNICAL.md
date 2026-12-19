@@ -484,8 +484,11 @@ Pro returned a review in few runs at 3m, 5 of 6 at 4m and every run at 5m.
 `check_paths` names the files that decide whether a change passes, such as acceptance tests or a check script, in the
 same patterns. `.github/workflows/` and `CODEOWNERS` always count. Outside review mode the hook asks the user before a
 tool call writes one, and refuses it in a run with nobody to ask, so an agent cannot quietly weaken a test to make it
-pass; reads stay free. The gate reviews a change to one at the `risky` tier. A project file adds paths and never
-removes any.
+pass; reads stay free. A shell, git, script or `run_tool` call is judged by every word of it that could be a path as
+well as the paths Empryo lists, so a redirect or a script's edit is caught too; on macOS the match ignores case, as the
+file system does. The gate reviews a change to one at the `risky` tier. A project file adds paths and never removes
+any, and its paths count only once the user trusted the file (`codeforge trust --models`); the defaults and the global
+file's paths count regardless.
 
 `review.sensitive_paths` lets a repository's owners name paths that always get the `risky` tier, whatever the judges
 say: `auth/` (a directory of that name at any depth), `src/guard/*.go` (a path) or `*.sql` (a file name). A project

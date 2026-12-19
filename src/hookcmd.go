@@ -9,7 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 
 	"github.com/codeliter/codeforge/src/config"
@@ -192,7 +192,7 @@ func decideProtected(in guard.Input, headless bool) guard.Decision {
 // decideChecks keeps the agent from quietly changing what judges its work: CI, CODEOWNERS and the check_paths the user
 // configured. A write to one goes to the user to approve, and is refused where nobody can.
 func decideChecks(ctx context.Context, in guard.Input, headless bool) guard.Decision {
-	if len(in.Paths) == 0 {
+	if len(in.Paths) == 0 && !guard.MayWriteUnlisted(in) {
 		return guard.Decision{Allow: true}
 	}
 	root, err := guard.RepoRoot(ctx, in.Cwd)
@@ -202,13 +202,16 @@ func decideChecks(ctx context.Context, in guard.Input, headless bool) guard.Deci
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		root = r
 	}
-	patterns := slices.Clone(config.DefaultCheckPaths)
-	if home, err := os.UserHomeDir(); err == nil {
-		if cfg, err := config.Load(home, root, nil); err == nil {
-			patterns = config.CheckPatterns(cfg)
+	patterns := checkPatternsFor(root)
+	fold := func(s string) string { return s }
+	if runtime.GOOS == "darwin" {
+		// The default macOS file system ignores case, so .GitHub/Workflows/ci.yml is the same file.
+		fold = strings.ToLower
+		for i, p := range patterns {
+			patterns[i] = fold(p)
 		}
 	}
-	hit := guard.CheckWrite(in, root, func(rel string) bool { return len(review.SensitiveMatch([]string{rel}, patterns)) > 0 })
+	hit := guard.CheckWrite(in, root, func(rel string) bool { return len(review.SensitiveMatch([]string{fold(rel)}, patterns)) > 0 })
 	switch {
 	case hit == "":
 		return guard.Decision{Allow: true}
@@ -216,6 +219,26 @@ func decideChecks(ctx context.Context, in guard.Input, headless bool) guard.Deci
 		return guard.Decision{Reason: "codeforge blocked this: the call changes " + hit + ", which decides whether a change passes, and nobody is at a terminal to approve it. Leave it as it is and say what is wrong with it."}
 	}
 	return guard.Decision{Ask: true, Reason: "codeforge asks you first: the call changes " + hit + ", which decides whether a change passes. Approve it only if you asked for this change to the checks."}
+}
+
+// checkPatternsFor is every check path in force in root: the defaults, the global file's, and the project file's once
+// the user trusted it. Each source counts on its own, so a project file that cannot be read or trusted never drops the
+// global ones.
+func checkPatternsFor(root string) []string {
+	cfg := config.Config{}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return config.CheckPatterns(cfg)
+	}
+	if global, err := config.ReadFile(home); err == nil {
+		cfg.CheckPaths = global.CheckPaths
+	}
+	if !config.SameScope(home, root) {
+		if local, err := config.ReadTrustedProject(home, root, nil); err == nil {
+			cfg = config.Merge(cfg, local)
+		}
+	}
+	return config.CheckPatterns(cfg)
 }
 
 // sessionTranscript is the event log of the session the tool call runs in. The terminal app sends no session with a
