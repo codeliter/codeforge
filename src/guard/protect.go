@@ -184,6 +184,84 @@ func ProtectedWrite(in Input) (reason string, transcript bool) {
 	return "writes " + hit + ", which controls codeforge's settings or the guard itself", false
 }
 
+// MayWriteUnlisted reports a call that can write files Empryo does not list in tool_paths: a shell or git command, a
+// script, or a tool run through run_tool.
+func MayWriteUnlisted(in Input) bool {
+	return slices.Contains(shellTools, in.Tool) || in.Tool == "Git" || in.Tool == "git" || in.Tool == "code_script" || in.Tool == "run_tool"
+}
+
+// pathWord is a word of a command or script that could name a file.
+var pathWord = regexp.MustCompile(`[\p{L}\p{N}_./@+~-]+`)
+
+// CheckWrite reports the first file of the call, relative to the repository root, that isCheck calls a check file: one
+// that decides whether a change passes, such as CI or an acceptance test. The listed paths count, and for a call that
+// may write unlisted files, every word of its command, script or nested arguments that could be a path, so an
+// `echo x > .github/workflows/ci.yml` or a script's edit is caught when Empryo lists nothing. A read, or a shell or git
+// call that only reads, writes none. Paths outside root are not the repository's checks.
+func CheckWrite(in Input, root string, isCheck func(rel string) bool) string {
+	if slices.Contains(readTools, in.Tool) || root == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	candidates := slices.Clone(in.Paths)
+	if MayWriteUnlisted(in) {
+		candidates = append(candidates, pathWord.FindAllString(callText(in), -1)...)
+	}
+	hit := ""
+	for _, p := range candidates {
+		rel, ok := repoRelative(p, in.Cwd, root, home)
+		if !ok {
+			continue
+		}
+		// A bare directory (rm -r tests/acceptance) holds the files a "dir/" pattern names.
+		if isCheck(rel) || isCheck(strings.TrimSuffix(rel, "/")+"/x") {
+			hit = rel
+			break
+		}
+	}
+	if hit == "" || onlyReads(in) {
+		return ""
+	}
+	return hit
+}
+
+// callText is the text of a call that can name files without listing them: its command, its script, and for run_tool
+// the nested tool's own arguments.
+func callText(in Input) string {
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
+		return string(in.Args)
+	}
+	text := str(args["command"]) + "\n" + str(args["code"])
+	if in.Tool == "run_tool" || in.Tool == "Git" || in.Tool == "git" {
+		text += "\n" + string(in.Args)
+	}
+	return text
+}
+
+// repoRelative is p relative to root, slash-separated, following symlinks of the file or its directory; false for a
+// path outside root or root itself.
+func repoRelative(p, cwd, root, home string) (string, bool) {
+	abs := expand(p, home)
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(cwd, abs)
+	}
+	abs = filepath.Clean(abs)
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = r
+	} else if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(r, filepath.Base(abs))
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
 // onlyReads reports a shell or git call that changes nothing, by the same reading review mode applies.
 func onlyReads(in Input) bool {
 	var args map[string]any
