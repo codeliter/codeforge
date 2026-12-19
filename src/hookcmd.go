@@ -263,7 +263,7 @@ var errAllowRemoved = errors.New("codeforge allow was removed: opening a PR, mer
 // keeps the review read-only (no writes, pushes, PR comments or merges) and stops the agent from changing
 // codeforge's settings or switching the guard off. Other sessions are not gated, except that the agent may not
 // decide what is learned or feed the observer (codeforge observe, codeforge learn accept and the like).
-func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) int {
+func runHook(ctx context.Context, home string, stdin io.Reader, stderr io.Writer) int {
 	reviewMode := os.Getenv("CODEFORGE_GUARD") == "review"
 
 	var in guard.Input
@@ -304,7 +304,25 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	if d.Allow && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] {
 		d = decideAsked(ctx, in, os.Getenv(noAskEnv) == "1")
 	}
+	// A work, ticket or chat session's shell call runs in the sandbox, whether it is allowed outright or asked about.
+	var updated map[string]any
+	if (d.Allow || d.Ask) && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] {
+		var refuse string
+		if updated, refuse = sandboxRewrite(in, home); refuse != "" {
+			d = guard.Decision{Reason: refuse}
+		}
+	}
 	if d.Allow {
+		if updated == nil {
+			return 0
+		}
+		if err := json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+			"hookEventName": "PreToolUse",
+			"updatedInput":  updated,
+		}}); err != nil {
+			fmt.Fprintln(stderr, "codeforge guard: could not sandbox the command, blocking:", err)
+			return hookExitBlock
+		}
 		return 0
 	}
 	if d.Ask && os.Getenv(noAskEnv) == "1" {
@@ -314,11 +332,16 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	}
 	if d.Ask {
 		// Empryo shows the user the call and this reason, and runs it only if they approve in their session.
-		if err := json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": map[string]string{
+		answer := map[string]any{
 			"hookEventName":            "PreToolUse",
 			"permissionDecision":       "ask",
 			"permissionDecisionReason": d.Reason,
-		}}); err != nil {
+		}
+		if updated != nil {
+			answer["updatedInput"] = updated
+			answer["permissionDecisionReason"] = d.Reason + " If you approve, it runs in codeforge's sandbox: no reads of .env files, SSH keys or ~/.netrc."
+		}
+		if err := json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": answer}); err != nil {
 			fmt.Fprintln(stderr, "codeforge guard: could not ask for approval, blocking:", err)
 			return hookExitBlock
 		}

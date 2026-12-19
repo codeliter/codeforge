@@ -68,6 +68,7 @@ func TestSecretReaders_IncludeSSH(t *testing.T) {
 // TestSandboxProfileRefusesSecrets runs the profile through sandbox-exec: a command in it cannot read a .env file or an
 // SSH key, but still reads the repository, a .env template and ~/.aws, and a reader such as ssh still reads the keys.
 func TestSandboxProfileRefusesSecrets(t *testing.T) {
+	skipInWorkSandbox(t, "it starts a sandbox of its own")
 	if _, err := os.Stat(sandboxExec); err != nil {
 		t.Skip("needs macOS sandbox-exec")
 	}

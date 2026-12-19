@@ -96,6 +96,9 @@ func TestModesCLI(t *testing.T) {
 				if tc.mode == modeReview && runtime.GOOS != "darwin" {
 					t.Skip("review requires macOS sandbox-exec")
 				}
+				if tc.mode == modeReview {
+					skipInWorkSandbox(t, "review starts a sandbox of its own")
+				}
 				home, wd, bins := t.TempDir(), t.TempDir(), t.TempDir()
 				capture := filepath.Join(home, "launches")
 				require.NoError(t, os.WriteFile(filepath.Join(bins, "empryo"), []byte(modeCLIEngine), execPerm))

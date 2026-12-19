@@ -13,6 +13,7 @@ import (
 )
 
 func TestReviewAcknowledgesBeforeFetchingPR(t *testing.T) {
+	skipInWorkSandbox(t, "it starts a sandbox of its own")
 	home, wd, bins := t.TempDir(), t.TempDir(), t.TempDir()
 	capture := filepath.Join(home, "acknowledgement")
 	launches := filepath.Join(home, "launches")

@@ -137,6 +137,7 @@ func TestNewFileHunks_SkipsSecrets(t *testing.T) {
 }
 
 func TestLoadLocal_ExcludesTrackedSecrets(t *testing.T) {
+	skipInWorkSandbox(t, "its fixture is a .env file, which the sandbox refuses to read")
 	dir := t.TempDir()
 	run := func(args ...string) {
 		t.Helper()

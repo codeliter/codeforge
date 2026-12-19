@@ -50,6 +50,10 @@ check_paths:
   - tests/acceptance/
   - scripts/check.sh
 
+# Shell commands of work, ticket and chat sessions run in a macOS sandbox that refuses reads of .env files, ~/.ssh and
+# ~/.netrc. Only this global file can turn it off; a project file cannot.
+# work_sandbox: false
+
 # Explicit provider/model values are advanced overrides; they keep native fallback.
 # expert: copilot/claude-fable-5.2
 
