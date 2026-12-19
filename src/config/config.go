@@ -40,7 +40,14 @@ type Config struct {
 	// patterns review.sensitive_paths takes. The agent asks before it changes one, and the gate reviews a change to one at
 	// the risky tier. DefaultCheckPaths always count; a project can add paths but never remove any.
 	CheckPaths []string `json:"check_paths,omitempty" yaml:"check_paths,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
+	// WorkSandbox set to false runs the shell commands of work, ticket and chat sessions outside codeforge's sandbox.
+	// Only the global file can turn it off: Merge never copies it from a project, so a checkout cannot loosen it.
+	WorkSandbox *bool `json:"work_sandbox,omitempty" yaml:"work_sandbox,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
 }
+
+// WorkSandboxOn reports whether the commands of work, ticket and chat sessions run in codeforge's sandbox; on unless
+// the global configuration turns it off.
+func (cfg Config) WorkSandboxOn() bool { return cfg.WorkSandbox == nil || *cfg.WorkSandbox }
 
 type ReviewConfig struct {
 	Model         string   `json:"model,omitempty" yaml:"model,omitempty"`

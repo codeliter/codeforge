@@ -210,6 +210,7 @@ func TestReviveJobs_LeavesTheResumedSessionsResultsToItsNotice(t *testing.T) {
 }
 
 func TestJobCancel_StopsACommandItsRunnerLeftBehind(t *testing.T) {
+	skipInWorkSandbox(t, "it runs ps, which a sandboxed command cannot")
 	st := jobs.Store{Dir: t.TempDir()}
 	cmd := groupCommand(t.Context(), t.TempDir(), "sleep 30", nil, nil)
 	require.NoError(t, cmd.Start())
@@ -230,6 +231,7 @@ func TestJobCancel_StopsACommandItsRunnerLeftBehind(t *testing.T) {
 }
 
 func TestCommandGroupAlive_ARecordedStartThatDiffersIsAnotherProcess(t *testing.T) {
+	skipInWorkSandbox(t, "it runs ps, which a sandboxed command cannot")
 	cmd := groupCommand(t.Context(), t.TempDir(), "sleep 30", nil, nil)
 	require.NoError(t, cmd.Start())
 	defer stopGroup(cmd.Process.Pid, time.Second)
@@ -336,6 +338,7 @@ func TestRealDeps_ACheckLeavesNothingBehind(t *testing.T) {
 }
 
 func TestCommandGroupAlive_AChildOutlivesItsShell(t *testing.T) {
+	skipInWorkSandbox(t, "it runs ps, which a sandboxed command cannot")
 	cmd := groupCommand(t.Context(), t.TempDir(), "sleep 619 >/dev/null 2>&1 & exit 0", nil, nil)
 	require.NoError(t, cmd.Start())
 	j := &jobs.Job{CommandPID: cmd.Process.Pid, CommandStart: processStart(cmd.Process.Pid), CommandBoot: bootID(t.Context())}

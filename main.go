@@ -40,6 +40,8 @@ func main() {
 			code = src.ModeHint(ctx)
 		case "post-edit":
 			code = src.PostEdit(ctx)
+		case "sandboxed":
+			code = src.Sandboxed(ctx, os.Args[2:])
 		default:
 			code = -1
 		}

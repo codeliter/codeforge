@@ -11,6 +11,7 @@ import (
 )
 
 func TestReviewLaunch_SubmitsBeforeOpeningTUI(t *testing.T) {
+	skipInWorkSandbox(t, "it starts a sandbox of its own")
 	if runtime.GOOS != "darwin" {
 		t.Skip("review requires macOS sandbox-exec")
 	}

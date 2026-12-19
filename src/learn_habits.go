@@ -203,6 +203,7 @@ func runObserve(ctx context.Context, home string, stdin io.Reader) {
 	if json.NewDecoder(io.LimitReader(stdin, maxObserveBytes)).Decode(&in) != nil {
 		return
 	}
+	in.ToolInput.Command = sandboxedOriginal(in.ToolInput.Command)
 	if in.Event == promptEvent {
 		logPromptShape(home, in, observePrompt(ctx, home, in))
 		return

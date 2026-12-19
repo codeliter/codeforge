@@ -54,7 +54,17 @@ func proofBlock(n, file, name, body string) string {
 
 const keepsAll = "\tif got := Page([]int{1, 2, 3}); len(got) != 3 {\n\t\tt.Fatalf(\"got %v\", got)\n\t}"
 
+// skipInWorkSandbox skips a test that cannot pass inside codeforge's work sandbox (CODEFORGE_SANDBOXED), where an
+// agent runs this suite.
+func skipInWorkSandbox(t *testing.T, why string) {
+	t.Helper()
+	if os.Getenv("CODEFORGE_SANDBOXED") == "1" {
+		t.Skip("inside codeforge's work sandbox: " + why)
+	}
+}
+
 func TestProve(t *testing.T) {
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own")
 	run := SandboxedGo(t.Context())
 	if run == nil {
 		t.Skip("no OS sandbox here")
@@ -100,6 +110,7 @@ func TestProve(t *testing.T) {
 }
 
 func TestProve_TheSandboxRefusesWritesToTheTree(t *testing.T) {
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own")
 	run := SandboxedGo(t.Context())
 	if run == nil {
 		t.Skip("no OS sandbox here")
@@ -116,6 +127,7 @@ func TestProve_TheSandboxRefusesWritesToTheTree(t *testing.T) {
 }
 
 func TestProve_AProvenSuspectLeavesTheShouldsAndBlocks(t *testing.T) {
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own")
 	run := SandboxedGo(t.Context())
 	if run == nil {
 		t.Skip("no OS sandbox here")
@@ -145,6 +157,7 @@ func TestProve_NeedsAWriterThatCanAsk(t *testing.T) {
 }
 
 func TestProve_ARerunRunsTheCachedTests(t *testing.T) {
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own")
 	sandboxed := SandboxedGo(t.Context())
 	if sandboxed == nil {
 		t.Skip("no OS sandbox here")

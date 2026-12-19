@@ -59,28 +59,48 @@ const (
 // secrets, whichever command or dependency tries. Only the programs in readers, which git fetches with, may read the
 // secrets under home; a program they start is a different process and is refused. The last matching rule wins.
 func sandboxProfile(repo, home string, readers []string) string {
-	q := func(p string) string { return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"` }
+	return "(version 1)(allow default)" +
+		"(deny file-write* (subpath " + seatbeltQuote(repo) + "))" +
+		"(allow file-write* (subpath " + seatbeltQuote(filepath.Join(repo, ".empryo")) + "))" +
+		secretRules(home, readers, secretHomePaths)
+}
+
+// workSecretPaths are the secrets refused to the commands of a work session. Docker, Kubernetes and GPG stay readable:
+// that agent runs infrastructure commands and signs commits when the user asks it to.
+var workSecretPaths = []string{".ssh", ".netrc"}
+
+// workProfile is the Seatbelt policy each shell command of a work, ticket or chat session runs under: it may write
+// anything the user can, but neither it nor any program it starts (a dependency's install script, a test) may read a
+// .env file or the SSH keys and netrc logins under home. Only readers may read those.
+func workProfile(home string, readers []string) string {
+	return "(version 1)(allow default)" + secretRules(home, readers, workSecretPaths)
+}
+
+func seatbeltQuote(p string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"`
+}
+
+// secretRules refuses reads of dotenv files anywhere (their templates excepted) and of paths under home, except to the
+// programs in readers; a program they start is a different process and is refused. The last matching rule wins.
+func secretRules(home string, readers, paths []string) string {
 	var b strings.Builder
-	b.WriteString("(version 1)(allow default)" +
-		"(deny file-write* (subpath " + q(repo) + "))" +
-		"(allow file-write* (subpath " + q(filepath.Join(repo, ".empryo")) + "))" +
-		`(deny file-read* (regex #"` + envFile + `"))` +
-		`(allow file-read* (regex #"` + envExample + `"))`)
+	b.WriteString(`(deny file-read* (regex #"` + envFile + `"))` + `(allow file-read* (regex #"` + envExample + `"))`)
 	if home == "" {
 		return b.String()
 	}
 	var except strings.Builder
 	for _, r := range readers {
-		except.WriteString(" (require-not (process-path " + q(r) + "))")
+		except.WriteString(" (require-not (process-path " + seatbeltQuote(r) + "))")
 	}
-	for _, p := range secretHomePaths {
-		b.WriteString("(deny file-read* (require-all (subpath " + q(filepath.Join(home, p)) + ")" + except.String() + "))")
+	for _, p := range paths {
+		b.WriteString("(deny file-read* (require-all (subpath " + seatbeltQuote(filepath.Join(home, p)) + ")" + except.String() + "))")
 	}
 	return b.String()
 }
 
-// secretReaders are the programs git fetches with, resolved to the files the kernel sees: ssh for SSH remotes and git's
-// HTTP helpers, which read ~/.netrc. git runs the ssh on PATH, so that one counts as well as the system's.
+// secretReaders are the programs git fetches and signs with, resolved to the files the kernel sees: ssh for SSH
+// remotes, ssh-keygen for commits signed with an SSH key, and git's HTTP helpers, which read ~/.netrc. git runs the
+// ones on PATH, so those count as well as the system's. None of them prints a private key.
 func secretReaders(ctx context.Context) []string {
 	var paths []string
 	add := func(p string) {
@@ -88,9 +108,11 @@ func secretReaders(ctx context.Context) []string {
 			paths = append(paths, r)
 		}
 	}
-	add("/usr/bin/ssh")
-	if p, err := exec.LookPath("ssh"); err == nil {
-		add(p)
+	for _, name := range []string{"ssh", "ssh-keygen"} {
+		add("/usr/bin/" + name)
+		if p, err := exec.LookPath(name); err == nil {
+			add(p)
+		}
 	}
 	if out, err := exec.CommandContext(ctx, "git", "--exec-path").Output(); err == nil {
 		dir := strings.TrimSpace(string(out))

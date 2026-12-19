@@ -14,6 +14,7 @@ import (
 )
 
 func TestReviewLaunch_DoesNotOpenTUIAfterFailure(t *testing.T) {
+	skipInWorkSandbox(t, "it starts a sandbox of its own")
 	if runtime.GOOS != "darwin" {
 		t.Skip("review requires macOS sandbox-exec")
 	}
@@ -43,6 +44,7 @@ func TestReviewLaunch_DoesNotOpenTUIAfterFailure(t *testing.T) {
 }
 
 func TestReviewLaunch_ResumeSkipsSubmission(t *testing.T) {
+	skipInWorkSandbox(t, "it starts a sandbox of its own")
 	if runtime.GOOS != "darwin" {
 		t.Skip("review requires macOS sandbox-exec")
 	}

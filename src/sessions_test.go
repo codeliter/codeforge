@@ -60,6 +60,7 @@ func TestResumeCLI(t *testing.T) {
 		}
 		os.Exit(0)
 	}
+	skipInWorkSandbox(t, "resuming a review starts its sandbox")
 	wd, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	home := t.TempDir()
