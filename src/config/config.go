@@ -23,6 +23,7 @@ var (
 	ErrSecondOpinionIsCoder    = errors.New("review.second_opinion must not include model, the model that writes the code")
 	ErrDuplicateModels         = errors.New("model IDs must be unique within each role")
 	ErrSensitivePath           = errors.New("review.sensitive_paths holds an unusable pattern")
+	ErrCheckPath               = errors.New("check_paths holds an unusable pattern")
 	ErrReviewTimeLimit         = errors.New("review.time_limit must be a duration from 1m to 4m30s")
 )
 
@@ -35,6 +36,10 @@ type Config struct {
 	DefaultMode string            `json:"default_mode,omitempty" yaml:"default_mode,omitempty"` //nolint:tagliatelle // Preserve the established configuration keys.
 	Routing     map[string]string `json:"routing,omitempty" yaml:"routing,omitempty"`
 	Providers   *ProviderPolicy   `json:"providers,omitempty" yaml:"providers,omitempty"`
+	// CheckPaths are the files that decide whether a change passes, such as acceptance tests or a check script, in the
+	// patterns review.sensitive_paths takes. The agent asks before it changes one, and the gate reviews a change to one at
+	// the risky tier. DefaultCheckPaths always count; a project can add paths but never remove any.
+	CheckPaths []string `json:"check_paths,omitempty" yaml:"check_paths,omitempty"` //nolint:tagliatelle // Configuration keys are snake case.
 }
 
 type ReviewConfig struct {
@@ -103,6 +108,20 @@ const (
 )
 
 var DefaultSecondOpinion = []string{"copilot/kimi-k3"}
+
+// DefaultCheckPaths are the files that decide what passes in every repository: CI and who must approve a change.
+var DefaultCheckPaths = []string{".github/workflows/", ".github/CODEOWNERS", "CODEOWNERS"}
+
+// CheckPatterns is every check path in force: the defaults and the configured ones.
+func CheckPatterns(cfg Config) []string {
+	out := slices.Clone(DefaultCheckPaths)
+	for _, p := range cfg.CheckPaths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 func Dir(home string) string {
 	return filepath.Join(home, ".codeforge")
@@ -213,6 +232,11 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("%w: %q %s", ErrSensitivePath, p, why)
 		}
 	}
+	for _, p := range cfg.CheckPaths {
+		if why := review.ValidSensitivePattern(p); why != "" {
+			return fmt.Errorf("%w: %q %s", ErrCheckPath, p, why)
+		}
+	}
 	for _, m := range cfg.Review.SecondOpinion {
 		if m == cfg.Review.Model {
 			return fmt.Errorf("%w (%s)", ErrSecondOpinionIsReviewer, m)
@@ -272,6 +296,7 @@ func Clone(cfg Config) Config {
 	cfg.Judges = slices.Clone(cfg.Judges)
 	cfg.Review.SecondOpinion = slices.Clone(cfg.Review.SecondOpinion)
 	cfg.Review.SensitivePaths = slices.Clone(cfg.Review.SensitivePaths)
+	cfg.CheckPaths = slices.Clone(cfg.CheckPaths)
 	cfg.Routing = maps.Clone(cfg.Routing)
 	return cfg
 }

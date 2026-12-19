@@ -177,6 +177,12 @@ func Merge(base, local Config) Config {
 			base.Review.SensitivePaths = append(slices.Clone(base.Review.SensitivePaths), p)
 		}
 	}
+	// Check paths are added the same way: a checkout cannot free its own checks.
+	for _, p := range local.CheckPaths {
+		if !slices.Contains(base.CheckPaths, p) {
+			base.CheckPaths = append(slices.Clone(base.CheckPaths), p)
+		}
+	}
 	base.Routing = maps.Clone(base.Routing)
 	if local.Routing != nil && base.Routing == nil {
 		base.Routing = make(map[string]string)

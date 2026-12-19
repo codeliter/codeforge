@@ -184,6 +184,42 @@ func ProtectedWrite(in Input) (reason string, transcript bool) {
 	return "writes " + hit + ", which controls codeforge's settings or the guard itself", false
 }
 
+// CheckWrite reports the first file of the call, relative to the repository root, that isCheck calls a check file: one
+// that decides whether a change passes, such as CI or an acceptance test. A read, or a shell or git call that only
+// reads, writes none. Paths outside root are not the repository's checks.
+func CheckWrite(in Input, root string, isCheck func(rel string) bool) string {
+	if slices.Contains(readTools, in.Tool) || len(in.Paths) == 0 || root == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	hit := ""
+	for _, p := range in.Paths {
+		abs := expand(p, home)
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(in.Cwd, abs)
+		}
+		abs = filepath.Clean(abs)
+		if r, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+			abs = filepath.Join(r, filepath.Base(abs))
+		}
+		rel, err := filepath.Rel(root, abs)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if isCheck(filepath.ToSlash(rel)) {
+			hit = filepath.ToSlash(rel)
+			break
+		}
+	}
+	if hit == "" || onlyReads(in) {
+		return ""
+	}
+	return hit
+}
+
 // onlyReads reports a shell or git call that changes nothing, by the same reading review mode applies.
 func onlyReads(in Input) bool {
 	var args map[string]any

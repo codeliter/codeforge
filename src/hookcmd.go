@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/codeliter/codeforge/src/config"
 	"github.com/codeliter/codeforge/src/guard"
+	"github.com/codeliter/codeforge/src/review"
 )
 
 const hookExitBlock = 2
@@ -186,6 +189,35 @@ func decideProtected(in guard.Input, headless bool) guard.Decision {
 	return guard.Decision{Ask: true, Reason: "codeforge asks you first: the call " + reason + ". Approve it only if you asked for exactly this change."}
 }
 
+// decideChecks keeps the agent from quietly changing what judges its work: CI, CODEOWNERS and the check_paths the user
+// configured. A write to one goes to the user to approve, and is refused where nobody can.
+func decideChecks(ctx context.Context, in guard.Input, headless bool) guard.Decision {
+	if len(in.Paths) == 0 {
+		return guard.Decision{Allow: true}
+	}
+	root, err := guard.RepoRoot(ctx, in.Cwd)
+	if err != nil {
+		return guard.Decision{Allow: true}
+	}
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	patterns := slices.Clone(config.DefaultCheckPaths)
+	if home, err := os.UserHomeDir(); err == nil {
+		if cfg, err := config.Load(home, root, nil); err == nil {
+			patterns = config.CheckPatterns(cfg)
+		}
+	}
+	hit := guard.CheckWrite(in, root, func(rel string) bool { return len(review.SensitiveMatch([]string{rel}, patterns)) > 0 })
+	switch {
+	case hit == "":
+		return guard.Decision{Allow: true}
+	case headless:
+		return guard.Decision{Reason: "codeforge blocked this: the call changes " + hit + ", which decides whether a change passes, and nobody is at a terminal to approve it. Leave it as it is and say what is wrong with it."}
+	}
+	return guard.Decision{Ask: true, Reason: "codeforge asks you first: the call changes " + hit + ", which decides whether a change passes. Approve it only if you asked for this change to the checks."}
+}
+
 // sessionTranscript is the event log of the session the tool call runs in. The terminal app sends no session with a
 // tool call; the session is then the one whose writer lock this hook's own Empryo holds.
 func sessionTranscript(ctx context.Context, in guard.Input) string {
@@ -209,11 +241,11 @@ var errAllowRemoved = errors.New("codeforge allow was removed: opening a PR, mer
 // codeforge's settings or switching the guard off. Other sessions are not gated, except that the agent may not
 // decide what is learned or feed the observer (codeforge observe, codeforge learn accept and the like).
 func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) int {
-	review := os.Getenv("CODEFORGE_GUARD") == "review"
+	reviewMode := os.Getenv("CODEFORGE_GUARD") == "review"
 
 	var in guard.Input
 	if err := json.NewDecoder(stdin).Decode(&in); err != nil {
-		if !review {
+		if !reviewMode {
 			return 0
 		}
 		fmt.Fprintln(stderr, "codeforge guard: unreadable tool call, blocking:", err)
@@ -221,13 +253,16 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 	}
 
 	d := guard.DecideOutsideReview(in)
-	if review {
+	if reviewMode {
 		d = guard.Decide(in, true)
 	}
 	if d.Allow {
-		d = decideProtected(in, review || os.Getenv(noAskEnv) == "1") // review mode never asks: it refuses
+		d = decideProtected(in, reviewMode || os.Getenv(noAskEnv) == "1") // review mode never asks: it refuses
 	}
-	if !d.Allow && !review && os.Getenv(noAskEnv) != "1" {
+	if d.Allow && !reviewMode {
+		d = decideChecks(ctx, in, os.Getenv(noAskEnv) == "1")
+	}
+	if !d.Allow && !reviewMode && os.Getenv(noAskEnv) != "1" {
 		// Accepting a gate finding or resetting the gate is the user's call: made by picking it from a question.
 		if facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in); ok && guard.GateCommandApproved(in, facts) {
 			d = guard.Decision{Allow: true}
@@ -237,13 +272,13 @@ func runHook(ctx context.Context, _ string, stdin io.Reader, stderr io.Writer) i
 				"their pick is the approval, so run exactly the picked command then. Each pick covers one run."
 		}
 	}
-	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
+	if d.Allow && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] {
 		d = decideCommit(ctx, in, os.Getenv(noAskEnv) == "1")
 	}
-	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] && os.Getenv(noAskEnv) != "1" {
+	if d.Allow && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] && os.Getenv(noAskEnv) != "1" {
 		d = decideModeSwitch(ctx, in)
 	}
-	if d.Allow && !review && walkthroughModes[os.Getenv(modeEnv)] {
+	if d.Allow && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] {
 		d = decideAsked(ctx, in, os.Getenv(noAskEnv) == "1")
 	}
 	if d.Allow {

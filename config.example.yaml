@@ -43,6 +43,13 @@ review:
   #   deepseek/deepseek-v4-pro: 4m30s
 init: Sonnet 5.5
 
+# Files that decide whether a change passes, in the same patterns as sensitive_paths. The agent asks you before it
+# changes one (and is refused when nobody is there to ask), and the gate reviews a change to one at the risky tier.
+# .github/workflows/ and CODEOWNERS always count; a project file adds to this list and never removes from it.
+check_paths:
+  - tests/acceptance/
+  - scripts/check.sh
+
 # Explicit provider/model values are advanced overrides; they keep native fallback.
 # expert: copilot/claude-fable-5.2
 
