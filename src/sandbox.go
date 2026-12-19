@@ -98,9 +98,25 @@ func secretRules(home string, readers, paths []string) string {
 	return b.String()
 }
 
-// secretReaders are the programs git fetches and signs with, resolved to the files the kernel sees: ssh for SSH
-// remotes, ssh-keygen for commits signed with an SSH key, and git's HTTP helpers, which read ~/.netrc. git runs the
-// ones on PATH, so those count as well as the system's. None of them prints a private key.
+// workReaders are secretReaders and ssh-keygen, which signs the commits of a work session with an SSH key.
+func workReaders(ctx context.Context) []string {
+	readers := secretReaders(ctx)
+	for _, p := range []string{"/usr/bin/ssh-keygen", lookPath("ssh-keygen")} {
+		if r, err := filepath.EvalSymlinks(p); err == nil && p != "" && !slices.Contains(readers, r) {
+			readers = append(readers, r)
+		}
+	}
+	return readers
+}
+
+func lookPath(name string) string {
+	p, _ := exec.LookPath(name) //nolint:errcheck // a program not on PATH has no path to allow
+	return p
+}
+
+// secretReaders are the programs git fetches with, resolved to the files the kernel sees: ssh for SSH remotes and
+// git's HTTP helpers, which read ~/.netrc. git runs the ssh on PATH, so that one counts as well as the system's.
+// Neither prints a private key.
 func secretReaders(ctx context.Context) []string {
 	var paths []string
 	add := func(p string) {
@@ -108,7 +124,7 @@ func secretReaders(ctx context.Context) []string {
 			paths = append(paths, r)
 		}
 	}
-	for _, name := range []string{"ssh", "ssh-keygen"} {
+	for _, name := range []string{"ssh"} {
 		add("/usr/bin/" + name)
 		if p, err := exec.LookPath(name); err == nil {
 			add(p)

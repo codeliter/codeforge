@@ -254,10 +254,10 @@ Review mode adds two distinct layers:
 2. On macOS, `sandbox-exec` refuses filesystem writes within the repository, except its `.empryo`
    runtime state. Both the initial headless turn and resumed TUI keep this sandbox. It also refuses reads of `.env`
    files (templates such as `.env.example` excepted) and of `~/.ssh`, `~/.gnupg`, `~/.netrc`, `~/.docker/config.json`
-   and `~/.kube`, except to ssh, ssh-keygen and git's HTTP helpers, so `git fetch` still signs in.
+   and `~/.kube`, except to ssh and git's HTTP helpers, so `git fetch` still signs in.
 3. In work, ticket and chat sessions on macOS, the hook rewrites every shell call with Empryo's PreToolUse
    `updatedInput` to `codeforge sandboxed <base64>`, which runs the line with the user's shell under a profile that
-   refuses reads of `.env` files, `~/.ssh` and `~/.netrc` (the same readers excepted), for the line and every program
+   refuses reads of `.env` files, `~/.ssh` and `~/.netrc` (the same readers excepted, and ssh-keygen, which signs commits with an SSH key), for the line and every program
    it starts: a dependency's install script or a test cannot read those secrets. Writes and the network are left
    alone, since that agent edits, builds and pushes. The line travels as base64, so no quote in it can break out of the
    wrapper. A line that runs codeforge is left unsandboxed, because codeforge starts sandboxes of its own and macOS
@@ -267,7 +267,10 @@ Review mode adds two distinct layers:
    sandbox. `work_sandbox: false` in the global `~/.codeforge/config.yaml` turns it off; a project file cannot.
    Tests that cannot pass inside it (they start a sandbox, run `ps` or read a `.env` fixture) skip when
    `CODEFORGE_SANDBOXED=1`, which the sandbox sets and nothing trusts to loosen anything. Exported tokens in the
-   environment stay readable.
+   environment stay readable, and so do `~/.gnupg`, `~/.docker/config.json` and `~/.kube`, which that agent needs to
+   sign commits and run infrastructure commands. Only a program run by bare name from an unchanged PATH, or from a
+   system directory, counts as codeforge, ps, top or a filter: `./ps`, a script named `tail` or a `PATH=` on the
+   line is sandboxed like anything else.
 
 This is **not** a network-isolation sandbox. Provider calls and other permitted network reads remain
 possible. Review currently refuses to start without the supported macOS sandbox rather than silently

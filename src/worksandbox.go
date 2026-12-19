@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -41,10 +42,11 @@ func Sandboxed(ctx context.Context, args []string) int {
 		return 1
 	}
 	sh := os.Getenv("SHELL")
-	if sh == "" {
+	// The wrapper around the line is POSIX shell, which fish and the like do not speak.
+	if !slices.Contains([]string{"sh", "bash", "zsh", "dash", "ksh"}, filepath.Base(sh)) {
 		sh = "/bin/sh"
 	}
-	argv := []string{sandboxExec, "-p", workProfile(homeDir(), secretReaders(ctx)), sh, "-c", sandboxedLine(line)}
+	argv := []string{sandboxExec, "-p", workProfile(homeDir(), workReaders(ctx)), sh, "-c", sandboxedLine(line)}
 	env := append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, sandboxedEnv+"=") }), sandboxedEnv+"=1")
 	err = syscall.Exec(sandboxExec, argv, env) //nolint:gosec // the command is the agent's, already checked by the guard; the sandbox is the point
 	fmt.Fprintln(os.Stderr, "codeforge: starting the sandbox:", err)
@@ -59,11 +61,16 @@ func sandboxedLine(line string) string {
 // sandboxedOriginal is the command line a rewritten shell call runs, for the hooks that read the call after it ran
 // (Empryo hands them the rewritten input); any other line comes back as it is.
 func sandboxedOriginal(command string) string {
-	f := strings.Fields(command)
-	if len(f) != 3 || f[1] != sandboxedCommand {
+	sep := " " + sandboxedCommand + " "
+	i := strings.LastIndex(command, sep)
+	if i < 0 {
 		return command
 	}
-	if line, err := decodeSandboxed(f[2:]); err == nil {
+	// The binary is one shell-quoted word, which may hold spaces; the line is one base64 word.
+	if bin := command[:i]; len(bin) < 2 || bin[0] != '\'' || bin[len(bin)-1] != '\'' {
+		return command
+	}
+	if line, err := decodeSandboxed([]string{command[i+len(sep):]}); err == nil {
 		return line
 	}
 	return command
@@ -111,7 +118,7 @@ func sandboxRewrite(in guard.Input, home string) (updated map[string]any, refuse
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return nil, ""
+		return nil, "codeforge blocked this: it cannot find its own binary to run the command in the sandbox: " + err.Error()
 	}
 	return map[string]any{"command": shellQuote(self) + " " + sandboxedCommand + " " + base64.StdEncoding.EncodeToString([]byte(line))}, ""
 }

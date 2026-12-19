@@ -152,6 +152,9 @@ func TestSandboxedOriginal_LearningSeesTheCommandTheAgentWrote(t *testing.T) {
 	require.Equal(t, "go test ./...", sandboxedOriginal(wrapped))
 	require.Equal(t, "go test ./...", sandboxedOriginal("go test ./..."))
 	require.Equal(t, "x sandboxed !!", sandboxedOriginal("x sandboxed !!"), "not base64: left as it is")
+	spaced := "'/Users/me/My Tools/codeforge' sandboxed " + base64.StdEncoding.EncodeToString([]byte("make test"))
+	require.Equal(t, "make test", sandboxedOriginal(spaced), "a binary path with a space is one quoted word")
+	require.Equal(t, "echo sandboxed aGk=", sandboxedOriginal("echo sandboxed aGk="), "only a quoted binary is a wrapper")
 }
 
 func TestDecodeSandboxed(t *testing.T) {
