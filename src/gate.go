@@ -106,7 +106,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 			classes.Put(classKey, tier, why, time.Now())
 		}
 	}
-	tier, why = review.RaiseForPaths(tier, why, local.Files, append(slices.Clone(cfg.Review.SensitivePaths), config.CheckPatterns(cfg)...))
+	tier, why = review.RaiseForPaths(tier, why, local.Files, config.RiskyPaths(cfg))
 	if why != "" {
 		fmt.Fprintf(w, "codeforge gate: %s tier: %s\n", tier.Name, why)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/codeliter/codeforge/src/config"
 	"github.com/codeliter/codeforge/src/guard"
+	"github.com/codeliter/codeforge/src/review"
 )
 
 // checkRepo is a Git repository in a fresh home whose global configuration adds tests/acceptance/ to the check paths.
@@ -41,19 +42,31 @@ func TestDecideChecks(t *testing.T) {
 		in   guard.Input
 		want string // allow, ask
 	}{
-		"editing CI asks":                             {checkCall(t, repo, "edit_file", map[string]any{"path": ".github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "ask"},
-		"editing CODEOWNERS asks":                     {checkCall(t, repo, "Write", map[string]any{}, filepath.Join(repo, ".github", "CODEOWNERS")), "ask"},
-		"a configured check path asks":                {checkCall(t, repo, "edit_file", map[string]any{}, "tests/acceptance/login_test.go"), "ask"},
-		"removing a check through the shell asks":     {checkCall(t, repo, "Bash", map[string]any{"command": "rm tests/acceptance/login_test.go"}, "tests/acceptance/login_test.go"), "ask"},
-		"reading a check is free":                     {checkCall(t, repo, "read", map[string]any{}, ".github/workflows/ci.yml"), "allow"},
-		"a shell read of a check is free":             {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "allow"},
-		"other tests stay the agent's":                {checkCall(t, repo, "edit_file", map[string]any{}, "src/login_test.go"), "allow"},
-		"no paths, nothing to check":                  {checkCall(t, repo, "Bash", map[string]any{"command": "go test ./..."}), "allow"},
-		"a shell write Empryo lists no path for asks": {checkCall(t, repo, "Bash", map[string]any{"command": "echo x > .github/workflows/ci.yml"}), "ask"},
-		"removing a check folder asks":                {checkCall(t, repo, "Bash", map[string]any{"command": "rm -r tests/acceptance"}), "ask"},
-		"a script's edit asks":                        {checkCall(t, repo, "code_script", map[string]any{"code": "await api.edit.file('.github/workflows/ci.yml','a','b')"}), "ask"},
-		"an edit through run_tool asks":               {checkCall(t, repo, "run_tool", map[string]any{"name": "edit_file", "args": map[string]any{"path": "tests/acceptance/a_test.go"}}), "ask"},
-		"a shell read with no paths is free":          {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}), "allow"},
+		"editing CI asks":                               {checkCall(t, repo, "edit_file", map[string]any{"path": ".github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "ask"},
+		"editing CODEOWNERS asks":                       {checkCall(t, repo, "Write", map[string]any{}, filepath.Join(repo, ".github", "CODEOWNERS")), "ask"},
+		"a configured check path asks":                  {checkCall(t, repo, "edit_file", map[string]any{}, "tests/acceptance/login_test.go"), "ask"},
+		"removing a check through the shell asks":       {checkCall(t, repo, "Bash", map[string]any{"command": "rm tests/acceptance/login_test.go"}, "tests/acceptance/login_test.go"), "ask"},
+		"reading a check is free":                       {checkCall(t, repo, "read", map[string]any{}, ".github/workflows/ci.yml"), "allow"},
+		"a shell read of a check is free":               {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}, ".github/workflows/ci.yml"), "allow"},
+		"other tests stay the agent's":                  {checkCall(t, repo, "edit_file", map[string]any{}, "src/login_test.go"), "allow"},
+		"no paths, nothing to check":                    {checkCall(t, repo, "Bash", map[string]any{"command": "go test ./..."}), "allow"},
+		"a shell write Empryo lists no path for asks":   {checkCall(t, repo, "Bash", map[string]any{"command": "echo x > .github/workflows/ci.yml"}), "ask"},
+		"removing a check folder asks":                  {checkCall(t, repo, "Bash", map[string]any{"command": "rm -r tests/acceptance"}), "ask"},
+		"a script's edit asks":                          {checkCall(t, repo, "code_script", map[string]any{"code": "await api.edit.file('.github/workflows/ci.yml','a','b')"}), "ask"},
+		"an edit through run_tool asks":                 {checkCall(t, repo, "run_tool", map[string]any{"name": "edit_file", "args": map[string]any{"path": "tests/acceptance/a_test.go"}}), "ask"},
+		"a shell read with no paths is free":            {checkCall(t, repo, "Bash", map[string]any{"command": "cat .github/workflows/ci.yml"}), "allow"},
+		"a PR body that names a check file is prose":    {checkCall(t, repo, "Bash", map[string]any{"command": `gh pr create --title t --body "Raise CODEOWNERS changes to risky"`}), "allow"},
+		"a commit message that names one is prose":      {checkCall(t, repo, "Bash", map[string]any{"command": `git commit -m 'Protect CODEOWNERS'`}), "allow"},
+		"an unquoted write to one asks":                 {checkCall(t, repo, "Bash", map[string]any{"command": "echo x > CODEOWNERS"}), "ask"},
+		"a quoted path to one asks":                     {checkCall(t, repo, "Bash", map[string]any{"command": `cp a ".github/workflows/ci.yml"`}), "ask"},
+		"a quoted bare name asks":                       {checkCall(t, repo, "Bash", map[string]any{"command": `echo x > "CODEOWNERS"`}), "ask"},
+		"a write inside sh -c asks":                     {checkCall(t, repo, "Bash", map[string]any{"command": `bash -c "echo x > CODEOWNERS"`}), "ask"},
+		"a write inside python -c asks":                 {checkCall(t, repo, "Bash", map[string]any{"command": `python3 -c "open('CODEOWNERS','w')"`}), "ask"},
+		"a commit message naming a check path is prose": {checkCall(t, repo, "Bash", map[string]any{"command": `git commit -m "Fix .github/workflows/ci.yml"`}), "allow"},
+		"a --body= value is prose":                      {checkCall(t, repo, "Bash", map[string]any{"command": `gh pr create --title=t --body="CODEOWNERS"`}), "allow"},
+		"cp -t into a check folder still asks":          {checkCall(t, repo, "Bash", map[string]any{"command": "cp -t .github/workflows x.yml"}), "ask"},
+		"git checkout -m is no message":                 {checkCall(t, repo, "Bash", map[string]any{"command": "git checkout -m CODEOWNERS"}), "ask"},
+		"a write after a commit still asks":             {checkCall(t, repo, "Bash", map[string]any{"command": "git commit -m x && echo y > CODEOWNERS"}), "ask"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := decideChecks(t.Context(), tc.in, false)
@@ -91,6 +104,14 @@ func TestDecideChecks_NobodyToApproveRefuses(t *testing.T) {
 	require.False(t, d.Allow)
 	require.False(t, d.Ask, "a headless run is never asked")
 	require.Contains(t, d.Reason, "nobody is at a terminal")
+}
+
+func TestRiskyPaths_TheGateAndReviewSizeAlike(t *testing.T) {
+	cfg := config.Config{Review: config.ReviewConfig{SensitivePaths: []string{"auth/"}}, CheckPaths: []string{"tests/acceptance/"}}
+	got := config.RiskyPaths(cfg)
+	require.Subset(t, got, []string{"auth/", "tests/acceptance/", ".github/workflows/", "CODEOWNERS"})
+	tier, _ := review.RaiseForPaths(review.TierSmall, "", []string{".github/workflows/ci.yml"}, got)
+	require.Equal(t, review.TierRisky.Name, tier.Name, "a change to CI is risky in codeforge review as in the gate")
 }
 
 func TestCheckPaths_AProjectAddsButNeverRemoves(t *testing.T) {
