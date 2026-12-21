@@ -71,6 +71,10 @@ func runGateReplay(ctx context.Context, home, path string, w io.Writer) error {
 		return fmt.Errorf("gate: %w", err)
 	}
 
+	if rec.Prev != nil {
+		opts.Late = review.LateSince(*rec.Prev, repo, rec.Files)
+	}
+
 	end := time.Now().Add(review.HardLimit)
 	ctx, cancel := context.WithDeadline(review.WithDeadline(ctx, end), end)
 	defer cancel()

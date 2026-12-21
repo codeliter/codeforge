@@ -61,6 +61,17 @@ func TestRecommend_ReviewersAvoidCoderFamily(t *testing.T) {
 	require.Equal(t, []string{"x/kimi-k3"}, rec["review.second_opinion"])
 }
 
+func TestRecommend_NewestClaudeWhenServed(t *testing.T) {
+	rec := recommend([]string{"x/claude-sonnet-5-5", "x/claude-sonnet-5-6", "x/claude-opus-5-5", "x/claude-opus-5-6", "x/claude-fable-5-2", "y/gpt-6.1-sol"})
+	require.Equal(t, []string{"x/claude-opus-5-6"}, rec["model"])
+	require.Equal(t, []string{"x/claude-fable-5-2"}, rec["expert"])
+	require.Equal(t, []string{"x/claude-sonnet-5-6"}, rec["init"])
+	require.Equal(t, []string{"y/gpt-6.1-sol"}, rec["review.model"], "a Claude coder is still reviewed by another family")
+
+	rec = recommendKeeping([]string{"x/claude-opus-5-5", "x/claude-opus-5-6", "x/claude-sonnet-5-6"}, config.Config{Model: "y/gpt-6.1-sol"})
+	require.Equal(t, []string{"x/claude-opus-5-6"}, rec["review.model"])
+}
+
 func TestRecommend_NothingAvailable(t *testing.T) {
 	require.Empty(t, recommend([]string{"x/unknown"}))
 }

@@ -87,12 +87,17 @@ func TestEvalLargeStability(t *testing.T) {
 	var proved Proof
 	provedDefects, provedOther, testsRead := 0, 0, 0
 	// Proof tests start a sandbox of their own, which macOS refuses inside codeforge's work sandbox: run there, every
-	// proof would fail and the eval would report fewer proved defects than the gate finds.
-	skipInWorkSandbox(t, "proof tests start a sandbox of their own; run the eval from a terminal")
-	gorun := SandboxedGo(t.Context())
+	// proof would fail and the eval would report fewer proved defects than the gate finds. CODEFORGE_EVAL_NO_PROOF=1
+	// leaves proving out on purpose, so the jury and settling can be measured there too; the report then says so.
+	var gorun GoRunner
+	if os.Getenv("CODEFORGE_EVAL_NO_PROOF") == "" {
+		skipInWorkSandbox(t, "proof tests start a sandbox of their own; run the eval from a terminal, or set CODEFORGE_EVAL_NO_PROOF=1")
+		gorun = SandboxedGo(t.Context())
+	}
 	var mu sync.Mutex
 	var report strings.Builder
 	lost, leadsOnDefects, ran, unsettled := 0, 0, 0, 0
+	pairs, lateAll, lateHeld, roundsAll, roundsHeld := 0, 0, 0, 0, 0
 	// outcomes counts how each reviewer's run in the jury ended, to tell why settling did not run.
 	outcomes := map[string]int{}
 	// spent adds up each model's calls and tokens, review and settling alike, to price a reviewer per gate run.
@@ -119,6 +124,7 @@ func TestEvalLargeStability(t *testing.T) {
 		brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
 
 		offB, onB, leads, testB := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
+		repeatB := make([][]Finding, runs)
 		done := make([]bool, runs)
 		var wg sync.WaitGroup
 		for i := range runs {
@@ -165,6 +171,7 @@ func TestEvalLargeStability(t *testing.T) {
 					t.Logf("%s run %d: proof %s %s head %s base %s: %q", c.name, i, pt.File, pt.Name, pt.Head, pt.Base, pt.Output)
 				}
 				onB[i], leads[i], testB[i], done[i] = res.Blocking, res.Leads, pres.Blocking, true
+				repeatB[i] = repeated(res)
 				mu.Lock()
 				proved.Tried, proved.Written, proved.Proven = proved.Tried+pr.Tried, proved.Written+pr.Written, proved.Proven+pr.Proven
 				testsRead += len(pr.Tests)
@@ -186,8 +193,21 @@ func TestEvalLargeStability(t *testing.T) {
 			}
 			return out
 		}
-		offB, onB, leads, testB = keep(offB), keep(onB), keep(leads), keep(testB)
+		offB, onB, leads, testB, repeatB = keep(offB), keep(onB), keep(leads), keep(testB), keep(repeatB)
 		n := len(offB)
+		// Two runs stand in for two rounds: what run j blocks on and run i did not is what a second round would raise
+		// late, after every finding of the first was fixed. Round.Late holds those to repeating.
+		for i := range n {
+			for j := range n {
+				if i == j {
+					continue
+				}
+				pairs++
+				all, held := lateIn(onB[i], onB[j]), lateIn(onB[i], repeatB[j])
+				lateAll, lateHeld = lateAll+all, lateHeld+held
+				roundsAll, roundsHeld = roundsAll+boolInt(all > 0), roundsHeld+boolInt(held > 0)
+			}
+		}
 		if n < 2 {
 			fmt.Fprintf(&report, "\n%-16s fewer than two runs returned a verdict, case left out", c.name)
 			continue
@@ -264,16 +284,52 @@ func TestEvalLargeStability(t *testing.T) {
 	}
 	fmt.Fprintf(&report, "\nseeded defects settling doubted: %d; seeded defects a lead found that blocking missed: %d", lost, leadsOnDefects)
 	fmt.Fprintf(&report, "\nlone findings settling did not run on: %d", unsettled)
+	fmt.Fprintf(&report, "\nlate blockers       a second round raises one in %d/%d run pairs (%.2f a pair); held to repeating, in %d/%d (%.2f a pair)",
+		roundsAll, pairs, float64(lateAll)/float64(max(pairs, 1)), roundsHeld, pairs, float64(lateHeld)/float64(max(pairs, 1)))
 	for _, m := range slices.Sorted(maps.Keys(spent)) {
 		s := spent[m]
 		fmt.Fprintf(&report, "\ntokens %-40s %d calls, per call: %d input + %d cache read + %d cache write + %d output (%d reasoning); engine cost %.4f", m, s.Steps,
 			s.Input/s.Steps, s.CacheRead/s.Steps, s.CacheWrite/s.Steps, s.Output/s.Steps, s.Reasoning/s.Steps, s.Cost)
+	}
+	if gorun == nil {
+		report.WriteString("\nproving was off, so the tested figures only repeat the settled ones")
 	}
 	keys := slices.Sorted(maps.Keys(outcomes))
 	for _, k := range keys {
 		fmt.Fprintf(&report, "\njuror run %-70s %d", k, outcomes[k])
 	}
 	t.Log(report.String())
+}
+
+// repeated are the blocking findings of a settled run that a late finding's rule would keep: raised by two reviewers or by
+// the second run, or all of them when no second run gave an answer to go on.
+func repeated(res JuryResult) []Finding {
+	var again []Finding
+	answered := false
+	for _, v := range res.Settled {
+		if strings.HasPrefix(v.Reviewer, "settle-extra:") && v.Err == nil && v.Verdict.Verdict != "" {
+			again, answered = v.Verdict.Blocking, true
+		}
+	}
+	if !answered {
+		return res.Blocking
+	}
+	return slices.DeleteFunc(slices.Clone(res.Blocking), func(f Finding) bool {
+		raised := 0
+		for _, v := range res.Votes {
+			raised += boolInt(v.Err == nil && near(v.Verdict.Blocking, f))
+		}
+		return raised < 2 && !near(again, f)
+	})
+}
+
+// lateIn counts the findings of next that are near none of first.
+func lateIn(first, next []Finding) int {
+	n := 0
+	for _, f := range next {
+		n += boolInt(!near(first, f))
+	}
+	return n
 }
 
 // voteOutcome names how one juror's run ended, short enough to count: a verdict, or the kind of failure.

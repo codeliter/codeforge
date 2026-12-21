@@ -143,6 +143,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		Now:       time.Now(),
 		OnHit:     recorder.Hit,
 	}
+	var followed *review.Round
+	if hadRound && len(prev.Blocking) > 0 {
+		followed, opts.Late = &prev, review.LateSince(prev, repo, local.Files)
+	}
 	opts.Cache.Prune(opts.Now)
 
 	start := time.Now()
@@ -200,7 +204,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	fmt.Fprintf(w, "codeforge gate: done in %s; %s\n", time.Since(start).Round(time.Second), usage.totals())
 	saveGateRecord(home, w, review.GateRecord{At: start, Repo: repo, Tree: tree, Base: local.Base, Tier: tier.Name, Models: models,
 		Engine: empryoVersion(ctx, bin), Brief: brief, Diff: local.Diff, Files: local.Files, Calls: recorder.Calls(), Hits: recorder.Hits(),
-		Passed: err == nil && res.Passed(), Blocked: res.Blocking, Resolved: usage.resolved()})
+		Passed: err == nil && res.Passed(), Blocked: res.Blocking, Resolved: usage.resolved(), Prev: followed})
 	// Verdicts are saved below under what answered now, which is what the next run's key will hold.
 	maps.Copy(resolved, usage.resolved())
 	resolutions.Save(resolved, time.Now())
@@ -240,7 +244,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	if after, err := guard.TreeID(ctx, repo); err == nil && after == tree {
 		if res.Passed() {
 			rounds.Clear(roundKey)
-		} else if err := rounds.Save(roundKey, review.Round{Tree: tree, Tier: tier.Name, Files: digests, Blocking: res.Blocking, At: time.Now(), Runs: runs}); err != nil {
+		} else if err := rounds.Save(roundKey, review.Round{Tree: tree, Tier: tier.Name, Files: digests, Blocking: res.Blocking, At: time.Now(), Runs: runs, Lines: review.FileLines(repo, local.Files)}); err != nil {
 			fmt.Fprintln(w, "codeforge gate: could not save the review round:", err)
 		}
 	}
@@ -315,6 +319,9 @@ func gatePanel(ctx, panelCtx context.Context, w io.Writer, repo, base, diff, bri
 		fmt.Fprintf(w, "codeforge gate: %d blocking findings came from one reviewer only; a second run and a check by another model kept %d, doubted %d and found %d new leads\n",
 			s.Lone, s.Confirmed, s.Doubted, s.Added)
 	}
+	if s.Late > 0 {
+		fmt.Fprintf(w, "codeforge gate: %d late finding(s) on code the last round already reviewed did not repeat, so they are leads and do not block\n", s.Late)
+	}
 	// Leads and doubted findings get a failing test asked for; one that fails on the change and not on its base
 	// blocks. The tests run in a sandbox with no network that cannot write to the repository.
 	proveCtx, stopProve := context.WithDeadline(ctx, review.WorkDeadline(ctx))
@@ -388,7 +395,7 @@ func reportFindings(w io.Writer, repo string, res review.JuryResult, st codeStyl
 	section("Blocking", res.Blocking, true)
 	section("Should", res.Should, true)
 	section("Doubted (one reviewer raised it; another model's check rejected it and a second run did not find it)", res.Doubted, true)
-	section("Leads (only a second run found these; they do not block)", res.Leads, true)
+	section("Leads (only one run found these; they do not block)", res.Leads, true)
 	section("Dropped (file or line does not exist)", res.Unverified, false)
 }
 

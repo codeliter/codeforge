@@ -26,6 +26,9 @@ type Round struct {
 	At       time.Time         `json:"at"`
 	// Runs counts the failed gate runs on the branch since its last pass. Rounds saved before it was kept read as one.
 	Runs int `json:"runs,omitempty"`
+	// Lines are the reviewed files' line fingerprints, so the next round can tell what the fix touched (see Late).
+	// Rounds saved before they were kept have none, and no finding after them is late.
+	Lines map[string][]string `json:"lines,omitempty"`
 }
 
 // FailedRuns is how many gate runs in a row have failed on the branch.

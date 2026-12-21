@@ -19,7 +19,8 @@ type Settlement struct {
 	Ran bool
 	// Lone findings were raised by one reviewer only; Confirmed of them were found again or confirmed, Doubted were
 	// rejected by the check and found by no second run. Added findings came from the second run alone and are leads.
-	Lone, Confirmed, Doubted, Added int
+	// Late findings of a follow-up round, on code the last round already reviewed, that no second run repeated: leads too.
+	Lone, Confirmed, Doubted, Added, Late int
 }
 
 // lone is a grounded blocking finding only one reviewer raised.
@@ -36,6 +37,10 @@ type lone struct {
 // confirmed, stays blocking; one the check rejected moves to Doubted. Without a usable answer, or without the time for
 // one, a lone finding stays blocking: settling never drops a finding on missing evidence. Its own answers are cached like
 // the jury's, so a rerun on the same tree settles the same way.
+//
+// A late finding (opts.Late) is held to more: a check nearly always agrees that an edge case is real, which says nothing
+// about whether the next run would raise it, so only the second run raising it again keeps it blocking. Without that it
+// is a lead. A lone reviewer's late findings are settled too, by the second run alone.
 func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res JuryResult, opts JuryOptions) (JuryResult, Settlement) {
 	found := make([][]Finding, len(res.Votes))
 	answered := 0
@@ -67,7 +72,8 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 	res.Blocking, res.Doubted, res.Leads = slices.Clone(res.Blocking), slices.Clone(res.Doubted), slices.Clone(res.Leads)
 	// One verdict is enough to settle: when the other reviewer gave none, every finding is lone, and the other family's
 	// check is the only second opinion they get.
-	if answered == 0 || len(lones) == 0 || len(reviewers) < 2 {
+	late := func(l lone) bool { return opts.Late != nil && opts.Late(l.f) }
+	if answered == 0 || len(lones) == 0 || len(reviewers) < 2 && !slices.ContainsFunc(lones, late) {
 		return res, s
 	}
 	if d, ok := ctx.Deadline(); ok && time.Until(d) < 2*MinRun {
@@ -143,14 +149,24 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 			checked = usable(check)
 		}
 		// Kept when found again, confirmed, or when the check gave no usable answer to go on.
-		if near(again, l.f) || !checked || near(check.Verdict.Blocking, l.f) {
+		rejected := checked && !near(check.Verdict.Blocking, l.f)
+		once := extraOK && late(l)
+		if near(again, l.f) || !rejected && !once {
 			s.Confirmed++
 			continue
 		}
-		s.Doubted++
+		to, note := &res.Doubted, ""
+		if rejected {
+			s.Doubted++
+		} else {
+			s.Late++
+			to, note = &res.Leads, " (late: the last round reviewed this code without raising it, and a second run did not either)"
+		}
 		what := res.Votes[l.vote].Reviewer + ": " + l.f.What
 		if i := slices.IndexFunc(res.Blocking, func(b Finding) bool { return b.File == l.f.File && b.Line == l.f.Line && b.What == what }); i >= 0 {
-			res.Doubted = append(res.Doubted, res.Blocking[i])
+			b := res.Blocking[i]
+			b.What += note
+			*to = append(*to, b)
 			res.Blocking = slices.Delete(res.Blocking, i, i+1)
 		}
 	}
