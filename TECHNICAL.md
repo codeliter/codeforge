@@ -503,7 +503,9 @@ Pro returned a review in few runs at 3m, 5 of 6 at 4m and every run at 5m.
 same patterns. `.github/workflows/` and `CODEOWNERS` always count. Outside review mode the hook asks the user before a
 tool call writes one, and refuses it in a run with nobody to ask, so an agent cannot quietly weaken a test to make it
 pass; reads stay free. A shell, git, script or `run_tool` call is judged by every word of it that could be a path as
-well as the paths Empryo lists, so a redirect or a script's edit is caught too; on macOS the match ignores case, as the
+well as the paths Empryo lists, so a redirect, an `sh -c` or a script's edit is caught too. The value of a git or gh
+message flag (`-m`, `--title`, `--body`, `--notes`) is prose, so a commit message or PR body that names a check file
+is no write; on macOS the match ignores case, as the
 file system does. The gate reviews a change to one at the `risky` tier. A project file adds paths and never removes
 any, and its paths count only once the user trusted the file (`codeforge trust --models`); the defaults and the global
 file's paths count regardless.

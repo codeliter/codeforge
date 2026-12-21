@@ -208,7 +208,7 @@ func CheckWrite(in Input, root string, isCheck func(rel string) bool) string {
 	}
 	candidates := slices.Clone(in.Paths)
 	if MayWriteUnlisted(in) {
-		candidates = append(candidates, pathWord.FindAllString(callText(in), -1)...)
+		candidates = append(candidates, callWords(in)...)
 	}
 	hit := ""
 	for _, p := range candidates {
@@ -228,18 +228,56 @@ func CheckWrite(in Input, root string, isCheck func(rel string) bool) string {
 	return hit
 }
 
-// callText is the text of a call that can name files without listing them: its command, its script, and for run_tool
-// the nested tool's own arguments.
-func callText(in Input) string {
+// messageFlagsFor are the flags that take prose, not a file, in the command words w: the message of git commit, tag and
+// merge, and the title, body and notes of gh's PRs, issues and releases. Elsewhere the same letters mean other things
+// (git checkout -m is --merge), so no other command has any.
+func messageFlagsFor(w []string) []string {
+	switch {
+	case len(w) > 1 && w[0] == "git" && slices.Contains([]string{"commit", "tag", "merge"}, w[1]):
+		return []string{"-m", "--message"}
+	case len(w) > 2 && w[0] == "gh" && slices.Contains([]string{"pr", "issue", "release"}, w[1]) &&
+		slices.Contains([]string{"create", "edit", "comment", "review", "close"}, w[2]):
+		return []string{"-t", "--title", "-b", "--body", "-n", "--notes", "-c", "--comment"}
+	}
+	return nil
+}
+
+// callWords are the words of a call that could name files it does not list: every such word of a script, of
+// run_tool's nested arguments, and of a shell or git command, quoted or not (a quoted `sh -c "echo x > f"` writes f),
+// except the value of a git or gh message flag. A commit message or PR body that names a check file is prose.
+func callWords(in Input) []string {
 	var args map[string]any
 	if json.Unmarshal(in.Args, &args) != nil {
-		return string(in.Args)
+		return pathWord.FindAllString(string(in.Args), -1)
 	}
-	text := str(args["command"]) + "\n" + str(args["code"])
-	if in.Tool == "run_tool" || in.Tool == "Git" || in.Tool == "git" {
-		text += "\n" + string(in.Args)
+	words := pathWord.FindAllString(str(args["code"]), -1)
+	if in.Tool == "run_tool" {
+		words = append(words, pathWord.FindAllString(string(in.Args), -1)...)
 	}
-	return text
+	command := str(args["command"])
+	if in.Tool == "Git" || in.Tool == "git" {
+		command = gitCommand(args)
+	}
+	for _, seg := range segments(command) {
+		tokens, _ := shellTokens(seg)
+		if len(tokens) == 0 {
+			// Quoting the tokenizer cannot follow leaves the raw text to read, so the check never fails open.
+			words = append(words, pathWord.FindAllString(seg, -1)...)
+			continue
+		}
+		flags := messageFlagsFor(commandWords(seg))
+		for i := 0; i < len(tokens); i++ {
+			if slices.Contains(flags, tokens[i]) {
+				i++ // the message after the flag
+				continue
+			}
+			if name, _, ok := strings.Cut(tokens[i], "="); ok && slices.Contains(flags, name) {
+				continue
+			}
+			words = append(words, pathWord.FindAllString(tokens[i], -1)...)
+		}
+	}
+	return words
 }
 
 // repoRelative is p relative to root, slash-separated, following symlinks of the file or its directory; false for a
