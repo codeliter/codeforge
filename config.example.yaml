@@ -17,7 +17,8 @@ providers:
 #       fallbacks: [openrouter]
 # Omit fallbacks to inherit native policy without a Codeforge backup preference.
 # The older single "fallback: copilot" key still works and comes first.
-model: Opus 5.5
+# Use Opus 5.5 and Sonnet 5.5 (init, below) where your provider does not serve the 5.6 models yet.
+model: Opus 5.6
 expert: Fable 5.2
 judges:
   - Haiku 5.5
@@ -41,7 +42,7 @@ review:
   # A limit of a model's own, in the same bounds: the slow ones get longer, the rest keep time_limit.
   # time_limits:
   #   deepseek/deepseek-v4-pro: 4m30s
-init: Sonnet 5.5
+init: Sonnet 5.6
 
 # Files that decide whether a change passes, in the same patterns as sensitive_paths. The agent asks you before it
 # changes one (and is refused when nobody is there to ask), and the gate reviews a change to one at the risky tier.

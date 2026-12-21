@@ -343,7 +343,7 @@ inside one loop, and an up-front classifier cost a few seconds and two calls on 
 level the agent could change anyway. The `judges` role now only sizes reviews (section 5).
 
 The model-role settings are `model`, `expert`, `judges`, `review.model`, `review.second_opinion`, and `init`.
-The new-install coding default is Opus 5.5; the `codeforge-expert` delegate uses Fable 5.2 only for a bounded difficult task, and `init` defaults to Sonnet 5.5 unless a coder is set.
+Setup saves the first recommended model the connected providers serve: Opus 5.6 for coding and Sonnet 5.6 for `init`, or the 5.5 models where those are missing; the `codeforge-expert` delegate uses Fable 5.2 only for a bounded difficult task. With nothing saved at all, Codeforge runs Opus 5.5 and Sonnet 5.5, because that path never asks what the provider serves and some Copilot plans lack Opus 5.6.
 Saved model choices are not overwritten. Gemini 4 Argon is excluded from Codeforge recommendations and selection lists;
 existing manually configured native Empryo routing/fallback settings are not silently rewritten.
 Recommendations try to separate model families. Configuration validation rejects identical model IDs
@@ -542,6 +542,20 @@ profile with no network that can write only to the temporary directory and go's 
 without macOS `sandbox-exec` proving is off. Both steps cache their answers with the jury's verdicts, so a rerun on the
 same tree settles and proves the same way. `TestEvalLargeStability` measures them on the same jury runs: how far
 repeated runs' blocking findings overlap, and recall, for the jury alone, after settling and after proving.
+
+A follow-up round holds late findings to more ([late.go](src/review/late.go)), because a stronger reviewer raises a
+different handful of edge cases on each run, and each one that blocks costs a round. A finding is late when its code was
+in the last failed round, that round did not report it, and nothing within ten lines of it changed since (each round
+keeps line fingerprints of its files). A late finding blocks only when it repeats, raised by both reviewers or again by
+the second run, or when a proof test fails on it; otherwise it is shown as a Lead. The other family's check is not
+enough here: it agrees with nearly every such finding. Without a usable second run it stays blocking. First rounds, and
+findings on the fix itself, are judged as before. The round a run followed is kept in its record, so a replay decides
+the same way. A fix that breaks an unchanged file is late too, so it blocks only if it repeats or a test catches it.
+
+Measured with `TestEvalLargeStability` (DeepSeek V4 Pro as second opinion, 4 cases with 21 seeded bugs, 4 runs each),
+reading each pair of runs as two rounds: with Sonnet 5.5 as reviewer the second run raised a new blocker in 12 of 48
+pairs, with Sonnet 5.6 in 29, and with Sonnet 5.6 and this rule in 9. Sonnet 5.6 found all 84 seeded chances against 56,
+so every run agreed on every seeded bug; its other findings still vary more from run to run.
 
 Every gate run is recorded in the `gate-records` folder of Codeforge's state directory for as long as the verdict cache
 keeps entries ([gaterecord.go](src/review/gaterecord.go)): the brief, the tier, the models, the engine version, each

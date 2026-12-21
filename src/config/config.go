@@ -105,6 +105,9 @@ func (r ReviewConfig) ModelTimeLimits() (map[string]time.Duration, error) {
 	return out, nil
 }
 
+// The defaults are what runs when nothing was saved, with no look at what the provider serves, so they stay on models
+// every Copilot plan has: Opus 5.6 is missing from some plans and off until an admin allows it in others. Setup saves the
+// first candidate of each role (see Roles) that the connected providers do serve.
 const (
 	DefaultModel       = "copilot/claude-opus-5.5"
 	DefaultExpertModel = "copilot/claude-fable-5.2"

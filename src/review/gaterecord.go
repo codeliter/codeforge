@@ -51,6 +51,14 @@ type GateRecord struct {
 	Hits    map[string]Verdict `json:"hits,omitempty"`
 	Passed  bool               `json:"passed"`
 	Blocked []Finding          `json:"blocking"`
+	// Prev is the failed round this run followed, which decides what was late; nil for a first round.
+	Prev *Round `json:"prev,omitempty"`
+}
+
+// LateSince is the JuryOptions.Late of a run that followed prev, on the files in repo as they are now.
+func LateSince(prev Round, repo string, files []string) func(Finding) bool {
+	now := FileLines(repo, files)
+	return func(f Finding) bool { return prev.Late(now, f) }
 }
 
 // Recorder collects the calls of one run; Wrap puts it between the run and each reviewer.

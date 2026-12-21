@@ -42,6 +42,9 @@ type JuryOptions struct {
 	Now       time.Time
 	// OnHit, when set, is told of every answer taken from the cache, by the name it was cached under.
 	OnHit func(name string, v Verdict)
+	// Late, when set, reports a finding on code the last round already reviewed without raising it (see Round.Late);
+	// Settle lets one block only when it repeats.
+	Late func(Finding) bool
 }
 
 type JuryResult struct {
@@ -52,8 +55,9 @@ type JuryResult struct {
 	// Doubted are lone blocking findings Settle moved off the blocking list: the other family's check rejected them and
 	// no second run found them.
 	Doubted []Finding
-	// Leads are blocking findings only Settle's second run raised. One more sample finds a missed bug now and then, but
-	// counting it would make the blocking list vary more from run to run, so it is shown and never blocks.
+	// Leads are blocking findings only Settle's second run raised, and late ones a follow-up round raised once. One more
+	// sample finds a missed bug now and then, but counting it would make the blocking list vary more from run to run, so
+	// it is shown and blocks only when Prove's test fails on it.
 	Leads []Finding
 	// Suspects are should findings on changed condition lines, which Prove also tries; see Suspects.
 	Suspects []Finding
