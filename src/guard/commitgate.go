@@ -582,6 +582,9 @@ func (f *SessionFacts) took(in Input, output string) {
 		f.Edited = true
 		f.Answers = nil // the change moved on: earlier answers were about what it was
 		f.WalkthroughRefusals = 0
+	} else if writesOnlyScratch(in) {
+		// The text of a reply can come from a scratch file, and it goes up at once: a pick covers the text shown with it.
+		f.Answers = slices.DeleteFunc(f.Answers, func(a string) bool { return a == AnswerPost })
 	}
 	for range Posts(in) {
 		f.Answers = append(f.Answers, posted) // a "post" answer covers one reply, the one that went up
@@ -631,7 +634,12 @@ func scriptCode(in Input) string {
 // writes files, or a script that could.
 // A script is not parsed: JavaScript reaches the same call in too many spellings (api?.edit, api['edit'], an alias, a
 // template). Any script that names edit, or an edit tool, counts as one; the cost of a wrong guess is a question.
+//
+// A call that writes only Empryo's scratch folder is no edit: nothing there is part of the change.
 func Edits(in Input) bool {
+	if writesOnlyScratch(in) {
+		return false
+	}
 	if slices.Contains(editTools, nestedName(in.Tool, in.Args)) || WritesFiles(in) {
 		return true
 	}
