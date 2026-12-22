@@ -252,7 +252,7 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		if runs >= review.MaxGateRuns {
 			return fmt.Errorf("%w: %d blocking finding(s) after %d runs; stop and show them to the user. %s", errGateFailed, len(res.Blocking), runs, gateCapAdvice)
 		}
-		return fmt.Errorf("%w: %d blocking finding(s); fix them all and run `codeforge gate` again (run %d of %d)", errGateFailed, len(res.Blocking), runs, review.MaxGateRuns)
+		return fmt.Errorf("%w: %d blocking finding(s); check each against the code, fix the real ones together and run `codeforge gate` again (run %d of %d)", errGateFailed, len(res.Blocking), runs, review.MaxGateRuns)
 	}
 
 	// The pass, and any cached verdict, only counts if nothing changed while the reviewers worked.
