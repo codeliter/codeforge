@@ -83,17 +83,23 @@ var shells = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true
 
 var commandWrappers = map[string]bool{"env": true, "sudo": true, "command": true, "exec": true, "nohup": true, "time": true, "xargs": true, "nice": true}
 
+// shellKeywords come before a command without being one.
+var shellKeywords = map[string]bool{"do": true, "then": true, "else": true, "elif": true, "if": true, "while": true, "until": true, "{": true, "!": true}
+
 // buildsCommand scans for an executable $(...) or backtick substitution (not in single quotes, not escaped) and
-// reports one that sits at the start of a simple command, glued to a command name, or after codeforge.
+// reports one that sits at the start of a simple command, glued to a command name, or after codeforge. A value assigned
+// in a loop or branch (do s=$(date)) builds no command: the variable is judged where it is used as one.
 func buildsCommand(command string) bool {
 	var quote byte
 	start := 0
 	check := func(i int) bool {
 		prefix := command[start:i]
 		var words []string
-		assigns := false
+		assigns, last := false, ""
 		for _, w := range strings.Fields(prefix) {
+			last = w
 			switch {
+			case len(words) == 0 && shellKeywords[w]:
 			case isAssignment(w):
 				assigns = true
 			case commandWrappers[strings.TrimLeft(w, "\"'")]:
@@ -105,7 +111,7 @@ func buildsCommand(command string) bool {
 		switch {
 		case len(words) == 0:
 			return !assigns
-		case len(words) == 1 && glued:
+		case len(words) == 1 && glued && last == words[0]:
 			return true
 		}
 		first := strings.Trim(words[0], "\"'")
