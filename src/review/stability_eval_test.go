@@ -4,10 +4,13 @@ package review
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,10 +85,11 @@ func TestEvalLargeStability(t *testing.T) {
 		agreement                []float64
 		overlap                  []float64
 	}
-	var off, on, tested arm
+	// twice is the settled list held to repeating, as Round.Late does in a follow-up, had it applied to a first round.
+	var off, on, tested, twice arm
 	var settled Settlement
 	var proved Proof
-	provedDefects, provedOther, testsRead := 0, 0, 0
+	provedDefects, provedOther, testsRead, refutedDefects := 0, 0, 0, 0
 	// Proof tests start a sandbox of their own, which macOS refuses inside codeforge's work sandbox: run there, every
 	// proof would fail and the eval would report fewer proved defects than the gate finds. CODEFORGE_EVAL_NO_PROOF=1
 	// leaves proving out on purpose, so the jury and settling can be measured there too; the report then says so.
@@ -97,7 +101,7 @@ func TestEvalLargeStability(t *testing.T) {
 	var mu sync.Mutex
 	var report strings.Builder
 	lost, leadsOnDefects, ran, unsettled := 0, 0, 0, 0
-	pairs, lateAll, lateHeld, roundsAll, roundsHeld := 0, 0, 0, 0, 0
+	pairs, lateAll, lateHeld, roundsAll, roundsHeld, roundsLeads := 0, 0, 0, 0, 0, 0
 	// outcomes counts how each reviewer's run in the jury ended, to tell why settling did not run.
 	outcomes := map[string]int{}
 	// spent adds up each model's calls and tokens, review and settling alike, to price a reviewer per gate run.
@@ -114,133 +118,158 @@ func TestEvalLargeStability(t *testing.T) {
 		s.Input, s.CacheRead, s.CacheWrite, s.Output = s.Input+u.Input, s.CacheRead+u.CacheRead, s.CacheWrite+u.CacheWrite, s.Output+u.Output
 		s.Reasoning, s.Cost = s.Reasoning+u.Reasoning, s.Cost+u.Cost
 	}
-	for _, c := range cases {
-		dir, defects, ok := buildLargeRepo(t, c)
-		if !ok {
-			continue
-		}
-		l, err := LoadLocal(t.Context(), dirRunner{dir: dir})
-		require.NoError(t, err)
-		brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
-
-		offB, onB, leads, testB := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
-		repeatB := make([][]Finding, runs)
-		done := make([]bool, runs)
-		var wg sync.WaitGroup
-		for i := range runs {
-			wg.Go(func() {
-				rs := make([]Reviewer, len(models))
-				for k, m := range models {
-					jt := tier
-					// CODEFORGE_EVAL_JUROR_FULL=1 runs the second opinions at the reviewer's tier, as before Juror.
-					if k > 0 && os.Getenv("CODEFORGE_EVAL_JUROR_FULL") == "" {
-						jt = tier.Juror()
-						// CODEFORGE_EVAL_JUROR_EFFORT tries another effort for the second opinions.
-						if e := os.Getenv("CODEFORGE_EVAL_JUROR_EFFORT"); e != "" {
-							jt.Effort = e
-						}
-					}
-					rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: jt, Sink: sink}
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
-				res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
-				cancel()
-				mu.Lock()
-				for _, v := range res.Votes {
-					outcomes[v.Reviewer+": "+voteOutcome(v)]++
-				}
-				mu.Unlock()
-				if jerr != nil {
-					t.Logf("%s run %d: %v", c.name, i, jerr)
+	// The cases run side by side: each waits on models, and one after another they take twice as long.
+	t.Run("cases", func(t *testing.T) {
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				dir, defects, ok := buildLargeRepo(t, c)
+				if !ok {
 					return
 				}
-				// Settle edits the blocking list in place, so the jury's own list is copied first.
-				offB[i] = slices.Clone(res.Blocking)
-				sctx, scancel := context.WithTimeout(t.Context(), AgentLimit)
-				res, s := Settle(sctx, dir, brief, rs, res, JuryOptions{Now: time.Now()})
-				scancel()
-				// Prove reads the settled result on its own clock, as the gate does after settling.
-				pctx, pcancel := context.WithTimeout(t.Context(), AgentLimit+2*proofTimeout)
-				res.Suspects = Suspects(res.Should, l.Diff)
-				pres, pr := Prove(pctx, dir, "main", brief, rs[0], gorun, res, JuryOptions{Now: time.Now()})
-				pcancel()
-				if pr.Answer != "" {
-					t.Logf("%s run %d: no proof test read from: %q", c.name, i, pr.Answer)
+				l, err := LoadLocal(t.Context(), dirRunner{dir: dir})
+				require.NoError(t, err)
+				brief := PromptLocal(l, tier, nil) + Pack(t.Context(), ExecRunner{}, dir, l, tier)
+
+				offB, onB, leads, testB := make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs), make([][]Finding, runs)
+				repeatB := make([][]Finding, runs)
+				done := make([]bool, runs)
+				var wg sync.WaitGroup
+				for i := range runs {
+					wg.Go(func() {
+						rs := make([]Reviewer, len(models))
+						for k, m := range models {
+							jt := tier
+							// CODEFORGE_EVAL_JUROR_FULL=1 runs the second opinions at the reviewer's tier, as before Juror.
+							if k > 0 && os.Getenv("CODEFORGE_EVAL_JUROR_FULL") == "" {
+								jt = tier.Juror()
+								// CODEFORGE_EVAL_JUROR_EFFORT tries another effort for the second opinions.
+								if e := os.Getenv("CODEFORGE_EVAL_JUROR_EFFORT"); e != "" {
+									jt.Effort = e
+								}
+							}
+							rs[k] = EmpryoReviewer{Bin: bin, Model: m, Dir: dir, Tier: jt, Sink: sink}
+						}
+						ctx, cancel := context.WithTimeout(t.Context(), AgentLimit)
+						res, jerr := Jury(ctx, dir, brief, rs, JuryOptions{Now: time.Now()})
+						cancel()
+						mu.Lock()
+						for _, v := range res.Votes {
+							outcomes[v.Reviewer+": "+voteOutcome(v)]++
+						}
+						mu.Unlock()
+						if jerr != nil {
+							t.Logf("%s run %d: %v", c.name, i, jerr)
+							return
+						}
+						// Settle edits the blocking list in place, so the jury's own list is copied first.
+						offB[i] = slices.Clone(res.Blocking)
+						sctx, scancel := context.WithTimeout(t.Context(), AgentLimit)
+						res, s := Settle(sctx, dir, brief, rs, res, JuryOptions{Now: time.Now()})
+						scancel()
+						// Prove reads the settled result on its own clock, as the gate does after settling.
+						pctx, pcancel := context.WithTimeout(t.Context(), AgentLimit+2*proofTimeout)
+						res.Suspects = Suspects(res.Should, l.Diff)
+						pres, pr := Prove(pctx, dir, "main", brief, rs[0], gorun, res, JuryOptions{Now: time.Now()})
+						pcancel()
+						if pr.Answer != "" {
+							t.Logf("%s run %d: no proof test read from: %q", c.name, i, pr.Answer)
+						}
+						for _, pt := range pr.Tests {
+							t.Logf("%s run %d: proof %s %s head %s base %s: %q", c.name, i, pt.File, pt.Name, pt.Head, pt.Base, pt.Output)
+						}
+						onB[i], leads[i], testB[i], done[i] = res.Blocking, res.Leads, pres.Blocking, true
+						repeatB[i] = repeated(res)
+						// What a test shows the change broke blocks in a second round too, however few runs raised it.
+						for _, pt := range pr.Tests {
+							k := slices.IndexFunc(pres.Blocking, func(f Finding) bool { return strings.Contains(f.What, "(proven: "+pt.Name+" ") })
+							if k >= 0 && pt.Base == testPasses && !near(repeatB[i], pres.Blocking[k]) {
+								repeatB[i] = append(repeatB[i], pres.Blocking[k])
+							}
+						}
+						mu.Lock()
+						proved.Tried, proved.Written, proved.Proven = proved.Tried+pr.Tried, proved.Written+pr.Written, proved.Proven+pr.Proven
+						proved.Refuted, proved.Shown = proved.Refuted+pr.Refuted, proved.Shown+pr.Shown
+						testsRead += len(pr.Tests)
+						settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
+						if !s.Ran {
+							unsettled += s.Lone
+						}
+						mu.Unlock()
+					})
 				}
-				for _, pt := range pr.Tests {
-					t.Logf("%s run %d: proof %s %s head %s base %s: %q", c.name, i, pt.File, pt.Name, pt.Head, pt.Base, pt.Output)
-				}
-				onB[i], leads[i], testB[i], done[i] = res.Blocking, res.Leads, pres.Blocking, true
-				repeatB[i] = repeated(res)
+				wg.Wait()
+				// The totals below are shared between the cases.
 				mu.Lock()
-				proved.Tried, proved.Written, proved.Proven = proved.Tried+pr.Tried, proved.Written+pr.Written, proved.Proven+pr.Proven
-				testsRead += len(pr.Tests)
-				settled.Lone, settled.Confirmed, settled.Doubted, settled.Added = settled.Lone+s.Lone, settled.Confirmed+s.Confirmed, settled.Doubted+s.Doubted, settled.Added+s.Added
-				if !s.Ran {
-					unsettled += s.Lone
+				defer mu.Unlock()
+				// A run without a verdict says nothing about agreement; counting it as an empty list would look like agreement.
+				keep := func(fs [][]Finding) [][]Finding {
+					var out [][]Finding
+					for i, f := range fs {
+						if done[i] {
+							out = append(out, f)
+						}
+					}
+					return out
 				}
-				mu.Unlock()
+				offB, onB, leads, testB, repeatB = keep(offB), keep(onB), keep(leads), keep(testB), keep(repeatB)
+				n := len(offB)
+				// Two runs stand in for two rounds: what run j blocks on and run i did not is what a second round would raise
+				// late, after every finding of the first was fixed. Round.Late holds those to repeating.
+				for i := range n {
+					for j := range n {
+						if i == j {
+							continue
+						}
+						pairs++
+						all, held := lateIn(testB[i], onB[j]), lateIn(testB[i], repeatB[j])
+						lateAll, lateHeld = lateAll+all, lateHeld+held
+						roundsLeads += boolInt(lateIn(slices.Concat(testB[i], leads[i]), repeatB[j]) > 0)
+						roundsAll, roundsHeld = roundsAll+boolInt(all > 0), roundsHeld+boolInt(held > 0)
+					}
+				}
+				if n < 2 {
+					fmt.Fprintf(&report, "\n%-16s fewer than two runs returned a verdict, case left out", c.name)
+					return
+				}
+				ran++
+
+				hitsOff, hitsOn, hitsTest := make([]int, len(defects)), make([]int, len(defects)), make([]int, len(defects))
+				hitsTwice := make([]int, len(defects))
+				for i := range n {
+					so, sn, st := ScoreBlocking(defects, offB[i]), ScoreBlocking(defects, onB[i]), ScoreBlocking(defects, testB[i])
+					sr := ScoreBlocking(defects, repeatB[i])
+					twice.found, twice.chances, twice.spurious = twice.found+len(sr.Found), twice.chances+len(defects), twice.spurious+sr.Spurious
+					tested.found, tested.chances, tested.spurious = tested.found+len(st.Found), tested.chances+len(defects), tested.spurious+st.Spurious
+					provedDefects += len(st.Found) - len(sn.Found)
+					provedOther += st.Spurious - sn.Spurious
+					off.found, on.found = off.found+len(so.Found), on.found+len(sn.Found)
+					off.chances, on.chances = off.chances+len(defects), on.chances+len(defects)
+					off.spurious, on.spurious = off.spurious+so.Spurious, on.spurious+sn.Spurious
+					lead := ScoreBlocking(defects, leads[i])
+					for k, d := range defects {
+						hitsOff[k] += boolInt(slices.Contains(so.Found, d.Name))
+						hitsOn[k] += boolInt(slices.Contains(sn.Found, d.Name))
+						hitsTwice[k] += boolInt(slices.Contains(sr.Found, d.Name))
+						hitsTest[k] += boolInt(slices.Contains(st.Found, d.Name))
+						lost += boolInt(slices.Contains(so.Found, d.Name) && !slices.Contains(sn.Found, d.Name))
+						refutedDefects += boolInt(slices.Contains(sn.Found, d.Name) && !slices.Contains(st.Found, d.Name))
+						leadsOnDefects += boolInt(!slices.Contains(sn.Found, d.Name) && slices.Contains(lead.Found, d.Name))
+					}
+				}
+				for k := range defects {
+					off.agreement = append(off.agreement, Agreement(hitsOff[k], n))
+					on.agreement = append(on.agreement, Agreement(hitsOn[k], n))
+					twice.agreement = append(twice.agreement, Agreement(hitsTwice[k], n))
+					tested.agreement = append(tested.agreement, Agreement(hitsTest[k], n))
+				}
+				oo, no, to := FindingOverlap(offB), FindingOverlap(onB), FindingOverlap(testB)
+				twice.overlap = append(twice.overlap, FindingOverlap(repeatB))
+				off.overlap, on.overlap, tested.overlap = append(off.overlap, oo), append(on.overlap, no), append(tested.overlap, to)
+				fmt.Fprintf(&report, "\n%-16s %d/%d runs  finding overlap %.2f -> %.2f -> %.2f  runs finding each defect off %v on %v tested %v", c.name, n, runs, oo, no, to, hitsOff, hitsOn, hitsTest)
 			})
 		}
-		wg.Wait()
-		// A run without a verdict says nothing about agreement; counting it as an empty list would look like agreement.
-		keep := func(fs [][]Finding) [][]Finding {
-			var out [][]Finding
-			for i, f := range fs {
-				if done[i] {
-					out = append(out, f)
-				}
-			}
-			return out
-		}
-		offB, onB, leads, testB, repeatB = keep(offB), keep(onB), keep(leads), keep(testB), keep(repeatB)
-		n := len(offB)
-		// Two runs stand in for two rounds: what run j blocks on and run i did not is what a second round would raise
-		// late, after every finding of the first was fixed. Round.Late holds those to repeating.
-		for i := range n {
-			for j := range n {
-				if i == j {
-					continue
-				}
-				pairs++
-				all, held := lateIn(onB[i], onB[j]), lateIn(onB[i], repeatB[j])
-				lateAll, lateHeld = lateAll+all, lateHeld+held
-				roundsAll, roundsHeld = roundsAll+boolInt(all > 0), roundsHeld+boolInt(held > 0)
-			}
-		}
-		if n < 2 {
-			fmt.Fprintf(&report, "\n%-16s fewer than two runs returned a verdict, case left out", c.name)
-			continue
-		}
-		ran++
-
-		hitsOff, hitsOn, hitsTest := make([]int, len(defects)), make([]int, len(defects)), make([]int, len(defects))
-		for i := range n {
-			so, sn, st := ScoreBlocking(defects, offB[i]), ScoreBlocking(defects, onB[i]), ScoreBlocking(defects, testB[i])
-			tested.found, tested.chances, tested.spurious = tested.found+len(st.Found), tested.chances+len(defects), tested.spurious+st.Spurious
-			provedDefects += len(st.Found) - len(sn.Found)
-			provedOther += st.Spurious - sn.Spurious
-			off.found, on.found = off.found+len(so.Found), on.found+len(sn.Found)
-			off.chances, on.chances = off.chances+len(defects), on.chances+len(defects)
-			off.spurious, on.spurious = off.spurious+so.Spurious, on.spurious+sn.Spurious
-			lead := ScoreBlocking(defects, leads[i])
-			for k, d := range defects {
-				hitsOff[k] += boolInt(slices.Contains(so.Found, d.Name))
-				hitsOn[k] += boolInt(slices.Contains(sn.Found, d.Name))
-				hitsTest[k] += boolInt(slices.Contains(st.Found, d.Name))
-				lost += boolInt(slices.Contains(so.Found, d.Name) && !slices.Contains(sn.Found, d.Name))
-				leadsOnDefects += boolInt(!slices.Contains(sn.Found, d.Name) && slices.Contains(lead.Found, d.Name))
-			}
-		}
-		for k := range defects {
-			off.agreement = append(off.agreement, Agreement(hitsOff[k], n))
-			on.agreement = append(on.agreement, Agreement(hitsOn[k], n))
-			tested.agreement = append(tested.agreement, Agreement(hitsTest[k], n))
-		}
-		oo, no, to := FindingOverlap(offB), FindingOverlap(onB), FindingOverlap(testB)
-		off.overlap, on.overlap, tested.overlap = append(off.overlap, oo), append(on.overlap, no), append(tested.overlap, to)
-		fmt.Fprintf(&report, "\n%-16s %d/%d runs  finding overlap %.2f -> %.2f -> %.2f  runs finding each defect off %v on %v tested %v", c.name, n, runs, oo, no, to, hitsOff, hitsOn, hitsTest)
-	}
+	})
 	if ran == 0 {
 		t.Log(report.String())
 		t.Skip("no case had two runs with a verdict")
@@ -273,12 +302,15 @@ func TestEvalLargeStability(t *testing.T) {
 	fmt.Fprintf(&report, "\nwith tests          on %.3f  tested %.3f  better in %d, worse in %d cases; sign test p=%.4f, signed-rank p=%.4f (one-sided)",
 		mean(on.overlap), mean(tested.overlap), twins, tlosses, SignTest(twins, tlosses), SignedRank(tdiffs))
 	fmt.Fprintf(&report, "\ndefect agreement    off %.3f  on %.3f  tested %.3f  (share of run pairs that agree on each seeded defect)", mean(off.agreement), mean(on.agreement), mean(tested.agreement))
+	fmt.Fprintf(&report, "\nheld to repeating   overlap %.3f  defect agreement %.3f", mean(twice.overlap), mean(twice.agreement))
+	fmt.Fprintf(&report, "\nproofs: %d tests show a bug in new code", proved.Shown)
 	fmt.Fprintf(&report, "\nproofs: tests asked for %d findings, %d read, %d compiled, %d proven; proven seeded defects %d, proven other blockers %d",
 		proved.Tried, testsRead, proved.Written, proved.Proven, provedDefects, provedOther)
+	fmt.Fprintf(&report, "\ntests took %d blockers off, %d of them seeded defects", proved.Refuted, refutedDefects)
 	for _, a := range []struct {
 		name string
 		arm  arm
-	}{{"off   ", off}, {"on    ", on}, {"tested", tested}} {
+	}{{"off   ", off}, {"on    ", on}, {"tested", tested}, {"twice ", twice}} {
 		lo, hi := Wilson(a.arm.found, a.arm.chances)
 		fmt.Fprintf(&report, "\nrecall %s %.3f (%d/%d, 95%% CI %.2f-%.2f)  other blockers %d", a.name, float64(a.arm.found)/float64(max(a.arm.chances, 1)), a.arm.found, a.arm.chances, lo, hi, a.arm.spurious)
 	}
@@ -286,6 +318,7 @@ func TestEvalLargeStability(t *testing.T) {
 	fmt.Fprintf(&report, "\nlone findings settling did not run on: %d", unsettled)
 	fmt.Fprintf(&report, "\nlate blockers       a second round raises one in %d/%d run pairs (%.2f a pair); held to repeating, in %d/%d (%.2f a pair)",
 		roundsAll, pairs, float64(lateAll)/float64(max(pairs, 1)), roundsHeld, pairs, float64(lateHeld)/float64(max(pairs, 1)))
+	fmt.Fprintf(&report, "\nlate blockers       had the first round's leads been fixed as well: in %d/%d", roundsLeads, pairs)
 	for _, m := range slices.Sorted(maps.Keys(spent)) {
 		s := spent[m]
 		fmt.Fprintf(&report, "\ntokens %-40s %d calls, per call: %d input + %d cache read + %d cache write + %d output (%d reasoning); engine cost %.4f", m, s.Steps,
@@ -299,7 +332,33 @@ func TestEvalLargeStability(t *testing.T) {
 		fmt.Fprintf(&report, "\njuror run %-70s %d", k, outcomes[k])
 	}
 	t.Log(report.String())
+
+	// CODEFORGE_EVAL_RECORD=testdata/stability.json compares with the measurement there and, when no worse, replaces it.
+	record := os.Getenv("CODEFORGE_EVAL_RECORD")
+	if record == "" {
+		return
+	}
+	require.NotNil(t, gorun, "a measurement on record needs the proofs the gate runs")
+	for _, m := range models {
+		require.GreaterOrEqual(t, float64(outcomes[m+": verdict"])/float64(max(ran*runs, 1)), minRecordedVerdicts, "%s gave too few verdicts (a rate limit, an empty balance) for this to measure the panel", m)
+	}
+	now := Stability{Fingerprint: Fingerprint(), Models: models, Cases: ran, Runs: runs,
+		Recall: round2(float64(tested.found) / float64(max(tested.chances, 1))), Agreement: round2(mean(tested.agreement)),
+		Overlap: round2(mean(tested.overlap)), Late: round2(float64(roundsHeld) / float64(max(pairs, 1)))}
+	if was, err := LoadStability(record); err == nil {
+		require.NoError(t, now.Compare(was))
+	}
+	raw, err := json.MarshalIndent(now, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(record), 0o750))
+	require.NoError(t, os.WriteFile(record, append(raw, '\n'), 0o600))
 }
+
+// minRecordedVerdicts is the share of its runs each reviewer must have answered: a panel that was one model short most of
+// the time measures that model.
+const minRecordedVerdicts = 0.75
+
+func round2(x float64) float64 { return math.Round(x*100) / 100 }
 
 // repeated are the blocking findings of a settled run that a late finding's rule would keep: raised by two reviewers or by
 // the second run, or all of them when no second run gave an answer to go on.

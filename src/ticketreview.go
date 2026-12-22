@@ -18,7 +18,7 @@ const (
 	// gate's own cap, so the loop never ends on a run the gate refuses.
 	maxGateRounds = review.MaxGateRuns
 	gateFixPrompt = "codeforge gate reported blocking issues in your change. Check each Blocking finding below against the code before changing anything: " +
-		"the reviewer can be wrong. Fix every real one in one batch, and treat one you cannot settle as real. When a finding is wrong, leave that code as it is " +
+		"the reviewer can be wrong. Fix every real one in one batch, and treat one you cannot settle as real. Fix the Leads that are real in the same batch; they do not block, but one left in often blocks the next round. When a Blocking finding is wrong, leave that code as it is " +
 		"and give the finding's path:line and your evidence in your final answer; the user decides on it. Then re-run the build, lint and tests of what you changed, " +
 		"and stop. Do not open the PR.\n\n<gate>\n%s\n</gate>"
 )

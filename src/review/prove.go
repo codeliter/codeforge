@@ -27,12 +27,13 @@ type Asker interface {
 type GoRunner func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error)
 
 // maxProofs bounds what one gate run pays for proofs: each is a test to write and two test runs.
-const maxProofs = 4
+const maxProofs = 6
 
 // proveNote turns a review brief into a request for failing tests. Each test is to show one finding's bug on the
-// changed code; the run decides, so a test that passes or does not compile proves nothing and costs only itself.
-const proveNote = "\n\nReviewers raised the findings below without enough agreement to block on them. For each one you can, write a " +
-	"Go test that fails on the code as it is now because of exactly that bug, and would pass once it is fixed. Read the code " +
+// changed code; the run decides, and a test that does not compile proves nothing and costs only itself.
+const proveNote = "\n\nReviewers raised the findings below without full agreement. For each one you can, write a " +
+	"Go test that calls the code with the input the finding names and asserts the correct result, so it fails on the code as it is now " +
+	"because of exactly that bug, and would pass once it is fixed. Assert the result itself, never only that the call returns. Read the code " +
 	"first; use only the package's existing API. Put each test in its own new _test.go file in the package of the code it " +
 	"tests, in the same package clause as that package's other test files. Skip a finding you cannot show with a test.\n" +
 	"Answer with one fenced go block per test and nothing else. The block's first line names the finding, the file and the " +
@@ -68,9 +69,13 @@ func (o testOutcome) String() string {
 type Proof struct {
 	Ran bool
 	// Tried findings had a test asked for; Written of them got a test that compiled; Proven got one that fails on the
-	// change and not on its base, and now block.
-	Tried, Written, Proven int
-	Tests                  []ProofTest
+	// change and passes on its base, and now block; Shown got one that fails in code the base does not have.
+	Tried, Written, Proven, Shown int
+	// Refuted blocking findings no second run repeated had a test that passes on the change; they no longer block.
+	Refuted int
+	Tests   []ProofTest
+	// Broken is why no test ran, from the first one's output, when tests were written and none could be used.
+	Broken string
 	// Answer is the end of the writer's answer when no test in it could be read.
 	Answer string
 }
@@ -78,9 +83,17 @@ type Proof struct {
 // Prove settles non-blocking findings by running code, not by asking another model. Leads and doubted findings are a
 // review's least certain: one model raised them and no other agreed. A test is the one judge that answers the same way
 // every time, so the first reviewer writes a failing test for each and the gate runs it: on the change, and on the base
-// the change starts from. A test that fails on the change and passes on the base, or cannot build there because the
-// code is new, proves a bug the change brings, and its finding blocks with the test named. A test that passes, does not
-// compile, or fails on the base too proves nothing, and its finding stays where it was. Only Go packages are tried.
+// the change starts from. A test that fails on the change and passes on the base proves the change broke something that
+// worked, and its finding blocks with the test named. When the test cannot build on the base because the code is new,
+// what it expects is only the writer's word: nearly every such test fails, for a different edge case each run, so its
+// finding names the test and stays where it was. Suspects are the exception: a wrong condition in new code blocks on such
+// a test, since that is the bug reviewers most often name and do not settle, unless it is late (opts.Late): the last round
+// read that code and let it pass. A test that passes, does not compile, or fails on the base too proves
+// nothing. Only Go packages are tried.
+//
+// A blocking finding only the other family's check agreed with (res.Unrepeated) is tried first. The check agrees with
+// nearly everything, so there the test decides: one that fails names the proof, and one that passes, for a finding the
+// second run did not raise either, moves it to Doubted. Without a usable test it stays blocking.
 //
 // The tests asked for are cached with the jury's verdicts, in res.Settled, so a rerun on the same tree runs the same
 // tests and reaches the same result.
@@ -96,8 +109,12 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 		f       Finding
 		lead    bool
 		suspect bool
+		blocks  bool
 	}
 	var cands []candidate
+	for _, f := range res.Unrepeated {
+		cands = append(cands, candidate{f: f, blocks: true})
+	}
 	for _, f := range res.Leads {
 		cands = append(cands, candidate{f: f, lead: true})
 	}
@@ -175,8 +192,18 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 		p.Tests = append(p.Tests, t)
 	}
 
-	proven := map[int]ProofTest{}
+	if p.Written == 0 && len(p.Tests) > 0 {
+		p.Broken = printableLine(p.Tests[0].Output)
+	}
+
+	proven, passed, failed := map[int]ProofTest{}, map[int]ProofTest{}, map[int]bool{}
 	for _, t := range p.Tests {
+		switch t.Head {
+		case testPasses:
+			passed[t.Finding] = t
+		case testFails:
+			failed[t.Finding] = true
+		}
 		if t.Head == testFails && t.Base != testFails {
 			if _, seen := proven[t.Finding]; !seen {
 				proven[t.Finding] = t
@@ -185,12 +212,22 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 	}
 	for i, c := range cands {
 		t, ok := proven[i+1]
+		if pt, passes := passed[i+1]; c.blocks && passes && !failed[i+1] {
+			if k := slices.Index(res.Blocking, c.f); k >= 0 {
+				res.Blocking = slices.Delete(res.Blocking, k, k+1)
+				c.f.What += " (doubted: " + pt.Name + " tests it and passes on the change, and no second run raised it)"
+				res.Doubted = append(res.Doubted, c.f)
+				p.Refuted++
+			}
+			continue
+		}
 		if !ok {
 			continue
 		}
-		p.Proven++
 		from := &res.Doubted
 		switch {
+		case c.blocks:
+			from = &res.Blocking
 		case c.lead:
 			from = &res.Leads
 		case c.suspect:
@@ -199,15 +236,25 @@ func Prove(ctx context.Context, repo, base, brief string, writer Reviewer, run G
 		if k := slices.Index(*from, c.f); k >= 0 {
 			*from = slices.Delete(*from, k, k+1)
 		}
-		c.f.What += " (proven: " + t.Name + " in " + t.File + " fails on the change"
+		to, word := &res.Blocking, "proven"
+		late := opts.Late != nil && opts.Late(c.f)
+		if t.Base != testPasses && (!c.suspect || late) {
+			to, word = from, "shown in new code"
+			p.Shown++
+		} else {
+			p.Proven++
+		}
+		c.f.What += " (" + word + ": " + t.Name + " in " + t.File + " fails on the change"
 		if t.Failure != "" {
 			// The test may fail for another reason than the one it was written for; what it reported shows which.
 			c.f.What += ": " + t.Failure
 		}
 		c.f.What += ")"
-		res.Blocking = append(res.Blocking, c.f)
+		*to = append(*to, c.f)
 	}
 	slices.SortStableFunc(res.Blocking, compareFindings)
+	slices.SortStableFunc(res.Doubted, compareFindings)
+	slices.SortStableFunc(res.Leads, compareFindings)
 	return res, p
 }
 
@@ -325,8 +372,10 @@ func runProof(ctx context.Context, run GoRunner, tree, scratch string, t ProofTe
 	}
 	ctx, cancel := context.WithTimeout(ctx, proofTimeout)
 	defer cancel()
+	// The toolchain is left to go: one the module asks for and go already downloaded runs with the proxy off. Pinning the
+	// installed one (GOTOOLCHAIN=local) made every proof fail in a module that needs a newer go.
 	pkg := "./" + filepath.ToSlash(filepath.Dir(t.File))
-	out, err := run(ctx, tree, []string{"TMPDIR=" + scratch, "GOTMPDIR=" + scratch, "GOPROXY=off", "GOTOOLCHAIN=local", "GOFLAGS=-mod=mod"},
+	out, err := run(ctx, tree, []string{"TMPDIR=" + scratch, "GOTMPDIR=" + scratch, "GOPROXY=off", "GOFLAGS=-mod=mod"},
 		"test", "-overlay", ov, "-count=1", "-run", "^"+t.Name+"$", pkg)
 	o := outcomeOf(string(out), err, t.Name)
 	if o == testFails {

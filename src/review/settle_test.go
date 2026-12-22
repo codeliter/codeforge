@@ -82,6 +82,7 @@ func TestSettle_ALoneFindingTheCheckRejectsIsDoubted(t *testing.T) {
 func TestSettle_ALoneFindingTheCheckConfirmsStays(t *testing.T) {
 	r := runSettle(t, []string{blockLine1, pass}, pass, blockLine1, JuryOptions{})
 	require.Equal(t, Settlement{Ran: true, Lone: 1, Confirmed: 1}, r.s)
+	require.Equal(t, r.res.Blocking, r.res.Unrepeated, "only the check agreed, so a test decides")
 	require.Len(t, r.res.Blocking, 1)
 	require.False(t, r.res.Passed())
 }
@@ -89,12 +90,14 @@ func TestSettle_ALoneFindingTheCheckConfirmsStays(t *testing.T) {
 func TestSettle_ALoneFindingTheSecondRunFindsStays(t *testing.T) {
 	r := runSettle(t, []string{blockLine1, blockLine1}, pass, pass, JuryOptions{})
 	require.Equal(t, 1, r.s.Confirmed)
+	require.Empty(t, r.res.Unrepeated)
 	require.Empty(t, r.res.Doubted)
 }
 
 func TestSettle_NoUsableCheckKeepsTheFinding(t *testing.T) {
 	r := runSettle(t, []string{blockLine1, pass}, pass, "the check ran out of steps", JuryOptions{})
 	require.Equal(t, 1, r.s.Confirmed, "settling never drops a finding on missing evidence")
+	require.Empty(t, r.res.Unrepeated, "no other model checked it, so a test alone must not take it off")
 	require.Len(t, r.res.Blocking, 1)
 }
 

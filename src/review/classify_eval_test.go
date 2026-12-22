@@ -92,7 +92,7 @@ var classifyEvals = []struct {
 		hunk("internal/store/store.go",
 			repeatLines(150, func(i int) string { return "	res" + itoa(i) + " := s.fetchRecord(ctx, id)" }),
 			repeatLines(150, func(i int) string { return "	res" + itoa(i) + " := s.fetchItem(ctx, id)" })),
-		TierSmall, true,
+		TierStandard, true, // its size sets the tier, and the judges cannot lower it
 	},
 	{
 		"delete path now removes data", []string{"internal/jobs/cleanup.go"},

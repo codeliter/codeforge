@@ -19,8 +19,6 @@ const (
 	// late is dropped and the tier is raised, which costs less than spending the reviewers' time waiting for it.
 	classifyTimeout = 15 * time.Second
 	maxScore        = 2
-	// judgeFloorLines is the diff size from which the judges can no longer lower a review below standard.
-	judgeFloorLines = 400
 	// tinyDiffLines is the size at or below which one judge is asked instead of all. A small diff can still be the
 	// riskiest one (a flipped authorization check is two lines), so it is never classified without a judge.
 	tinyDiffLines = 20
@@ -49,8 +47,9 @@ func (s scores) valid() bool {
 	return s.Risk >= 0 && s.Risk <= maxScore && s.Complexity >= 0 && s.Complexity <= maxScore
 }
 
-// Classify sizes a review by asking cheap judges what the change does to the system. Docs-only changes skip the
-// judges; infra and schema file kinds are a floor the judges cannot lower. If no judge answers, the review falls
+// Classify sizes a review: file kinds and diff size set the tier (Triage), and cheap judges, asked what the change does
+// to the system, can only raise it. A model that sizes the same diff differently next time then changes little. Docs-only
+// changes skip the judges. If no judge answers, the review falls
 // back to at least the standard tier rather than guessing a simple one.
 func Classify(ctx context.Context, judges []Judge, diff string, files []string) (Tier, string) {
 	base := Triage(diff, files)
@@ -63,12 +62,6 @@ func Classify(ctx context.Context, judges []Judge, diff string, files []string) 
 	}
 	if changedLines(diff) <= tinyDiffLines {
 		judges = judges[:1]
-	}
-
-	// File kinds are a floor; size is only a prior, so judges can bring a mid-sized mechanical diff down to small.
-	floor := base
-	if floor.Name == TierStandard.Name && changedLines(diff) < judgeFloorLines {
-		floor = TierSmall
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, classifyTimeout)
@@ -130,10 +123,13 @@ func Classify(ctx context.Context, judges []Judge, diff string, files []string) 
 		tier = TierStandard
 	}
 	reason := strings.Join(reasons, " | ")
+	// The judges that did answer must not decide alone: which one fails is chance, so a missing vote gets the review a
+	// second opinion instead of whatever the other judge happened to say.
 	if n < len(judges) {
+		tier = higher(tier, TierStandard)
 		reason += fmt.Sprintf(" [%d of %d judges failed: %s]", len(judges)-n, len(judges), firstError(errs))
 	}
-	return higher(floor, tier), reason
+	return higher(base, tier), reason
 }
 
 var errUnusableAnswer = errors.New("answer was not the expected JSON scores")

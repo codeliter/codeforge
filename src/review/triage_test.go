@@ -48,7 +48,7 @@ func TestClassify(t *testing.T) {
 		{"risk 1 and some tracing stays with one reviewer", []Judge{judged(1, 1), judged(1, 1)}, diff, files, TierSmall},
 		{"one judge alarms and the other sees nothing", []Judge{judged(2, 0), judged(0, 0)}, diff, files, TierStandard},
 		{"hard to verify", []Judge{judged(0, 2)}, diff, files, TierStandard},
-		{"one judge down, the other answers", []Judge{broken, judged(0, 0)}, diff, files, TierSmall},
+		{"one judge down never leaves the other to decide alone", []Judge{broken, judged(0, 0)}, diff, files, TierStandard},
 		{"no judge answers", []Judge{broken, broken}, diff, files, TierStandard},
 		{"garbage answer counts as no answer", []Judge{fakeJudge{answer: "sure"}, fakeJudge{answer: `{"risk":9,"complexity":0}`}}, diff, files, TierStandard},
 		{"tiny diff asks only the first judge, and a risky answer counts", []Judge{judged(2, 2), judged(0, 0)}, "+++ b/a.go\n+func A() {}\n", files, TierRisky},
@@ -57,8 +57,8 @@ func TestClassify(t *testing.T) {
 		{"no judges configured", nil, diff, files, TierSmall},
 		{"docs skip the judges", []Judge{judged(2, 2)}, "+text", []string{"README.md"}, TierDocs},
 		{"infra files are a floor", []Judge{judged(0, 0)}, diff, []string{"infra/cache.tf"}, TierRisky},
-		{"large diff is a floor", []Judge{judged(0, 0)}, "+++ b/a.go\n" + strings.Repeat("+x := 1\n", judgeFloorLines), files, TierStandard},
-		{"mid-size mechanical diff can be small", []Judge{judged(0, 0)}, "+++ b/a.go\n" + strings.Repeat("+x := 1\n", 200), files, TierSmall},
+		{"large diff is a floor", []Judge{judged(0, 0)}, "+++ b/a.go\n" + strings.Repeat("+x := 1\n", 400), files, TierStandard},
+		{"judges cannot lower a mid-size diff", []Judge{judged(0, 0)}, "+++ b/a.go\n" + strings.Repeat("+x := 1\n", smallDiffLines+1), files, TierStandard},
 	}
 
 	for _, tt := range tests {

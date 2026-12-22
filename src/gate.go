@@ -96,6 +96,10 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 		}
 	}
 
+	if hadRound {
+		note = review.OpenNote(prev.Open) + note
+	}
+
 	// Cheap judges read the change and size the review; simple changes get one reviewer, risky ones the jury.
 	if tier.Name == "" {
 		classes := review.TierCache{Dir: filepath.Join(config.Dir(home), "review-cache")}
@@ -244,7 +248,8 @@ func runGate(ctx context.Context, home, bin string, cfg config.Config, w io.Writ
 	if after, err := guard.TreeID(ctx, repo); err == nil && after == tree {
 		if res.Passed() {
 			rounds.Clear(roundKey)
-		} else if err := rounds.Save(roundKey, review.Round{Tree: tree, Tier: tier.Name, Files: digests, Blocking: res.Blocking, At: time.Now(), Runs: runs, Lines: review.FileLines(repo, local.Files)}); err != nil {
+		} else if err := rounds.Save(roundKey, review.Round{Tree: tree, Tier: tier.Name, Files: digests, Blocking: res.Blocking, At: time.Now(), Runs: runs, Lines: review.FileLines(repo, local.Files),
+			Open: review.CarryOpen(prev.Open, res)}); err != nil {
 			fmt.Fprintln(w, "codeforge gate: could not save the review round:", err)
 		}
 	}
@@ -328,9 +333,19 @@ func gatePanel(ctx, panelCtx context.Context, w io.Writer, repo, base, diff, bri
 	var pr review.Proof
 	res, pr = review.Prove(proveCtx, repo, base, brief, reviewers[0], review.SandboxedGo(ctx), res, opts)
 	stopProve()
+	// So may a proof that refutes the last blocker of one verdict.
+	if err == nil && res.Passed() && !res.Quorate() {
+		err = fmt.Errorf("%w after proving its findings", review.ErrNoQuorum)
+	}
 	if pr.Ran {
-		fmt.Fprintf(w, "codeforge gate: asked for tests for %d unconfirmed findings; %d compiled and %d proved a bug the change brings\n",
-			pr.Tried, pr.Written, pr.Proven)
+		fmt.Fprintf(w, "codeforge gate: asked for tests for %d unconfirmed findings; %d compiled, %d proved a bug the change brings and %d show one in new code\n",
+			pr.Tried, pr.Written, pr.Proven, pr.Shown)
+	}
+	if pr.Refuted > 0 {
+		fmt.Fprintf(w, "codeforge gate: %d blocking finding(s) only one run raised no longer block: a test of each passes on the change\n", pr.Refuted)
+	}
+	if pr.Broken != "" {
+		fmt.Fprintf(w, "codeforge gate: no proof test could run, so tests decided nothing: %s\n", pr.Broken)
 	}
 	return res, err
 }
@@ -394,7 +409,7 @@ func reportFindings(w io.Writer, repo string, res review.JuryResult, st codeStyl
 	}
 	section("Blocking", res.Blocking, true)
 	section("Should", res.Should, true)
-	section("Doubted (one reviewer raised it; another model's check rejected it and a second run did not find it)", res.Doubted, true)
+	section("Doubted (one reviewer raised it, a second run did not, and another model's check or a passing test speaks against it)", res.Doubted, true)
 	section("Leads (only one run found these; they do not block)", res.Leads, true)
 	section("Dropped (file or line does not exist)", res.Unverified, false)
 }

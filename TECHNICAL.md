@@ -459,10 +459,11 @@ flowchart TD
 Triage sizes a review in two steps. File kinds that are infrastructure or schema (`.sql`, `.tf`, `.proto`,
 migrations, deploy and workflow folders, Dockerfiles) and docs-only changes are decided from paths alone. Every
 other change is scored by the cheap judges (`judges` in the config) on risk and complexity, from what the change
-does, not from which words it contains; the file-kind result is a floor the judges cannot lower. Ordinary
-behaviour changes get one reviewer; a second opinion needs a reason: one judge alarmed (risk 2) or logic the judges
-find hard to verify (complexity 2), and the full jury needs the judges to agree on risk 2. If no judge
-answers, the review uses the standard tier. `docs` and `small` skip the jury; `standard` asks one second opinion;
+does, not from which words it contains. File kinds and size set a floor (more than 80 changed lines is `standard`) that
+the judges can only raise, so a model that sizes the same diff differently next time changes little. Small ordinary
+behaviour changes get one reviewer; a second opinion needs a reason: the size, one judge alarmed (risk 2) or logic the
+judges find hard to verify (complexity 2), and the full jury needs the judges to agree on risk 2. If any judge gives no
+answer, the review uses at least the standard tier: which judge fails is chance, so the other never decides alone. `docs` and `small` skip the jury; `standard` asks one second opinion;
 `risky` asks all of them. `docs` and `small` get 4 and 5 tool steps, so cost stays bounded on the changes that need
 the least checking. Only `docs` uses `review.light_model`, because the reviewer rather than the classifier is most of
 a review's cost. Small code changes keep the normal reviewer: the light model let through a documented-contract
@@ -528,16 +529,20 @@ after the jury ([settle.go](src/review/settle.go), [prove.go](src/review/prove.g
 finding only one reviewer raised: one more fresh review and a check by another model family run side by side, and the
 finding stays blocking when either agrees or no usable answer comes back. One the check rejects and the second run did
 not find becomes Doubted, and what only the second run found becomes a Lead; neither blocks. Proving then takes up to
-four Leads, Doubted findings and suspects in Go files, and has the first reviewer write a test for each that fails
-because of that bug. A suspect is a should on a changed line holding a comparison, boolean operator or bound: in the
+six findings in Go files (blockers the second run did not repeat, then Leads, Doubted findings and suspects), and has the
+first reviewer write a test for each that fails because of that bug. A suspect is a should on a changed line holding a comparison, boolean operator or bound: in the
 large-diff eval, reviewers that missed a seeded operator bug as blocking had often named it as a should ("relies on
 precedence, add parentheses"). For the same reason each reviewer is told never to leave a doubt about a condition as a
 should, but to trace one input and either block with it or drop it (`DoubtRule` in
 [verdict.go](src/review/verdict.go)). The answer is read for each test's finding, file and function wherever the
 reviewer put them, so a test is not lost to a header written differently. The gate runs each test, added through `go test -overlay` so no file is written, on the change and on the change's
-base exported with `git archive`. A test that fails on the change and passes on the base, or cannot build there because
-the code is new, proves a bug the change brings, and its finding blocks with the test named. A test that passes, does
-not compile, or fails on the base too proves nothing. Proof tests are code a model wrote, so they run under a Seatbelt
+base exported with `git archive`. A test that fails on the change and passes on the base proves the change broke something,
+and its finding blocks with the test named. When the test cannot build on the base because the code is new, what it
+expects is only the writer's word (nearly every such test fails, for another edge case each run), so the finding names
+the test and stays what it was; only a suspect blocks on it, and not a late one (below). A blocker the second run did
+not repeat moves to Doubted when its test passes. Any other test that passes, does not compile, or fails on the base too
+proves nothing. When no test can run, the gate prints why. The toolchain is left to go (`GOTOOLCHAIN` is not set), so a
+module that needs a newer go than the installed one uses the one go already downloaded. Proof tests are code a model wrote, so they run under a Seatbelt
 profile with no network that can write only to the temporary directory and go's build cache, never the tree they test;
 without macOS `sandbox-exec` proving is off. Both steps cache their answers with the jury's verdicts, so a rerun on the
 same tree settles and proves the same way. `TestEvalLargeStability` measures them on the same jury runs: how far
@@ -547,15 +552,27 @@ A follow-up round holds late findings to more ([late.go](src/review/late.go)), b
 different handful of edge cases on each run, and each one that blocks costs a round. A finding is late when its code was
 in the last failed round, that round did not report it, and nothing within ten lines of it changed since (each round
 keeps line fingerprints of its files). A late finding blocks only when it repeats, raised by both reviewers or again by
-the second run, or when a proof test fails on it; otherwise it is shown as a Lead. The other family's check is not
+the second run, or when a proof test shows the change broke it; otherwise it is shown as a Lead. The other family's check is not
 enough here: it agrees with nearly every such finding. Without a usable second run it stays blocking. First rounds, and
 findings on the fix itself, are judged as before. The round a run followed is kept in its record, so a replay decides
 the same way. A fix that breaks an unchanged file is late too, so it blocks only if it repeats or a test catches it.
 
-Measured with `TestEvalLargeStability` (DeepSeek V4 Pro as second opinion, 4 cases with 21 seeded bugs, 4 runs each),
-reading each pair of runs as two rounds: with Sonnet 5.5 as reviewer the second run raised a new blocker in 12 of 48
-pairs, with Sonnet 5.6 in 29, and with Sonnet 5.6 and this rule in 9. Sonnet 5.6 found all 84 seeded chances against 56,
-so every run agreed on every seeded bug; its other findings still vary more from run to run.
+A round also remembers what it raised and did not block on, Doubted findings and Leads, and the next rounds' reviewers are
+told not to raise one again without a new input (`OpenNote` in [rounds.go](src/review/rounds.go)). The agent is told to fix
+the real Leads of a failed round with its blockers: in the eval that takes the pairs below from 66 to 44 of 216.
+
+Measured with `TestEvalLargeStability` (DeepSeek V4 Pro as second opinion, 4 cases with 21 seeded bugs), reading each pair
+of runs as two rounds. The second run raised a new blocker in 26 of 96 pairs with Sonnet 5.5 as reviewer (27%) and in 214
+of 360 with Sonnet 5.6 (59%); with Sonnet 5.6 and this rule, in 66 of 216 (31%), about as often as with Sonnet 5.5. One
+measurement of 48 pairs moves between 26% and 42%, and in the largest the second opinion was rate limited in most runs.
+Sonnet 5.6 finds about 98% of the seeded
+bugs, against 67%, so its runs agree on them; its other findings still vary, and about 70% of the blocking list is the same
+from run to run. Proof tests raise recall, not steadiness: with Sonnet 5.5 from 56 to 65 of 84.
+
+`make eval-stability` measures this for the panel the gate runs and keeps the result in
+[testdata/stability.json](src/review/testdata/stability.json), with a fingerprint of the review prompts. It fails when
+recall, agreement, overlap or late blockers got worse than the measurement there. A release (and `make release-check`)
+fails when the prompts are not the ones last measured. The models behind a name can change without this noticing.
 
 Every gate run is recorded in the `gate-records` folder of Codeforge's state directory for as long as the verdict cache
 keeps entries ([gaterecord.go](src/review/gaterecord.go)): the brief, the tier, the models, the engine version, each
