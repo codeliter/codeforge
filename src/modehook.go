@@ -274,7 +274,7 @@ const postEditCommand = "post-edit"
 // there to show the diff in, so the question offers it first.
 func walkthroughReminder(editor bool) string {
 	here := openHereOption(editor)
-	return "<codeforge-walkthrough>You changed files. Before you end this reply, without waiting to be asked: show each changed file " +
+	return "<codeforge-walkthrough>You changed files. " + walkthroughWhy + "Before you end this reply: show each changed file " +
 		"as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify, then ask " +
 		"with ask_user, the commit message in the question: " + here + "\"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
 		"\"Commit only\" (value commit), \"Not yet\" (value wait).</codeforge-walkthrough>"
@@ -319,13 +319,28 @@ func editorDisabled(path string) bool {
 	return json.Unmarshal(data, &cfg) == nil && slices.Contains(cfg.DisabledTools, "editor")
 }
 
+// leftAChange reports whether the edit that just ran left something to commit. When a command ran is only in the
+// transcript; without it the note is given, since it costs less than a change the user is never asked about.
+func leftAChange(ctx context.Context, in guard.Input) bool {
+	edit := guard.FileEdit{Path: guard.EditedPath(in)}
+	if edit.Path == "" {
+		facts, _ := guard.ReadSessionFacts(sessionTranscript(ctx, in))
+		for _, e := range facts.Unwalked {
+			if e.Path == "" {
+				edit = e // the latest one is the command that just ran
+			}
+		}
+	}
+	return changedForGit(ctx, in.Cwd, []guard.FileEdit{edit})
+}
+
 // PostEdit is the post-edit hook. It always exits 0: a note that cannot be given never stops the agent.
-func PostEdit(_ context.Context) int {
+func PostEdit(ctx context.Context) int {
 	if !walkthroughModes[os.Getenv(modeEnv)] || os.Getenv(noAskEnv) == "1" || os.Getenv(respondEnv) == "1" {
 		return 0
 	}
 	var in guard.Input
-	if json.NewDecoder(io.LimitReader(os.Stdin, maxSessionEndBytes)).Decode(&in) != nil || !guard.Edits(in) {
+	if json.NewDecoder(io.LimitReader(os.Stdin, maxSessionEndBytes)).Decode(&in) != nil || !guard.Edits(in) || !leftAChange(ctx, in) {
 		return 0
 	}
 	_ = json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": map[string]string{ //nolint:errcheck // a note that cannot be written is no note

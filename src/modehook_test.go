@@ -80,13 +80,15 @@ func TestAsksToSwitch_OnlyTheModeQuestionCounts(t *testing.T) {
 }
 
 func TestPostEdit_RemindsTheAgentAfterAnEdit(t *testing.T) {
+	repo := committedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.go"), []byte("package b\n"), 0o600))
 	run := func(mode, tool, args string) string {
 		t.Setenv(modeEnv, mode)
 		t.Setenv(noAskEnv, "")
 		t.Setenv(respondEnv, "")
 		r, w, err := os.Pipe()
 		require.NoError(t, err)
-		_, err = w.WriteString(`{"hook_event_name":"PostToolUse","tool_name":"` + tool + `","tool_input":` + args + `}`)
+		_, err = w.WriteString(`{"hook_event_name":"PostToolUse","tool_name":"` + tool + `","cwd":"` + repo + `","tool_input":` + args + `}`)
 		require.NoError(t, err)
 		require.NoError(t, w.Close())
 		oldIn, oldOut := os.Stdin, hookOut
@@ -99,6 +101,7 @@ func TestPostEdit_RemindsTheAgentAfterAnEdit(t *testing.T) {
 	}
 	require.Contains(t, run(modeWork, "edit_file", `{"path":"a.go"}`), "Open the changes in my IDE")
 	require.Contains(t, run(modeTicket, "shell", `{"command":"printf x > a.go"}`), "codeforge-walkthrough")
+	require.Empty(t, run(modeWork, "edit_file", `{"path":".empryo/tmp/x.sh"}`), "a scratch file is nothing to walk through")
 	require.Empty(t, run(modeWork, "grep", `{"pattern":"x"}`), "a read is no edit")
 	require.Empty(t, run("respond", "edit_file", `{"path":"a.go"}`), "respond's view shows its fixes itself")
 }
