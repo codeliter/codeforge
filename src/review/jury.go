@@ -57,8 +57,11 @@ type JuryResult struct {
 	Doubted []Finding
 	// Leads are blocking findings only Settle's second run raised, and late ones a follow-up round raised once. One more
 	// sample finds a missed bug now and then, but counting it would make the blocking list vary more from run to run, so
-	// it is shown and blocks only when Prove's test fails on it.
+	// it is shown and blocks only when Prove's test shows the change broke it.
 	Leads []Finding
+	// Unrepeated are the blocking findings one reviewer raised, the second run did not raise again and the check let stand:
+	// the ones Prove's tests decide. They are in Blocking too.
+	Unrepeated []Finding
 	// Suspects are should findings on changed condition lines, which Prove also tries; see Suspects.
 	Suspects []Finding
 	// Settled are Settle's own calls, cached by SaveVerdicts like the votes so a rerun settles the same way.

@@ -29,6 +29,38 @@ type Round struct {
 	// Lines are the reviewed files' line fingerprints, so the next round can tell what the fix touched (see Late).
 	// Rounds saved before they were kept have none, and no finding after them is late.
 	Lines map[string][]string `json:"lines,omitempty"`
+	// Open are the findings every round since the last pass raised and did not block on: doubted ones and leads.
+	Open []Finding `json:"open,omitempty"`
+}
+
+// maxOpen bounds the findings carried from round to round; the newest are kept.
+const maxOpen = 30
+
+// CarryOpen adds a round's doubted findings and leads to those of the rounds before it, one per place.
+func CarryOpen(before []Finding, res JuryResult) []Finding {
+	out := slices.Clone(before)
+	for _, f := range slices.Concat(res.Doubted, res.Leads) {
+		if !near(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out[max(len(out)-maxOpen, 0):]
+}
+
+// OpenNote tells the reviewers what earlier rounds raised and did not block on, so a settled finding is not argued
+// again in other words. "" when there is none.
+func OpenNote(open []Finding) string {
+	if len(open) == 0 {
+		return ""
+	}
+	var s strings.Builder
+	s.WriteString("\nEarlier rounds of this review raised the findings below and did not block on them: another model rejected them, no second run raised them, or a test showed the code gives the right result. " +
+		"Do not raise one again unless its code changed since, or you have an input it does not name that gives a wrong result; then name that input.\n")
+	for _, f := range open {
+		// A model wrote it and it goes into the next prompt: one short line each.
+		fmt.Fprintf(&s, "- %s:%d %s\n", f.File, f.Line, printableLine(f.What))
+	}
+	return s.String()
 }
 
 // FailedRuns is how many gate runs in a row have failed on the branch.

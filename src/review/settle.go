@@ -151,8 +151,14 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 		// Kept when found again, confirmed, or when the check gave no usable answer to go on.
 		rejected := checked && !near(check.Verdict.Blocking, l.f)
 		once := extraOK && late(l)
+		what := res.Votes[l.vote].Reviewer + ": " + l.f.What
+		at := slices.IndexFunc(res.Blocking, func(b Finding) bool { return b.File == l.f.File && b.Line == l.f.Line && b.What == what })
 		if near(again, l.f) || !rejected && !once {
 			s.Confirmed++
+			// Only one another model did check: a test alone never takes a blocker off.
+			if extraOK && checked && !near(again, l.f) && at >= 0 {
+				res.Unrepeated = append(res.Unrepeated, res.Blocking[at])
+			}
 			continue
 		}
 		to, note := &res.Doubted, ""
@@ -162,12 +168,11 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 			s.Late++
 			to, note = &res.Leads, " (late: the last round reviewed this code without raising it, and a second run did not either)"
 		}
-		what := res.Votes[l.vote].Reviewer + ": " + l.f.What
-		if i := slices.IndexFunc(res.Blocking, func(b Finding) bool { return b.File == l.f.File && b.Line == l.f.Line && b.What == what }); i >= 0 {
-			b := res.Blocking[i]
+		if at >= 0 {
+			b := res.Blocking[at]
 			b.What += note
 			*to = append(*to, b)
-			res.Blocking = slices.Delete(res.Blocking, i, i+1)
+			res.Blocking = slices.Delete(res.Blocking, at, at+1)
 		}
 	}
 	for _, f := range again {
@@ -177,6 +182,7 @@ func Settle(ctx context.Context, repo, brief string, reviewers []Reviewer, res J
 			res.Leads = append(res.Leads, f)
 		}
 	}
+	slices.SortStableFunc(res.Unrepeated, compareFindings)
 	slices.SortStableFunc(res.Blocking, compareFindings)
 	slices.SortStableFunc(res.Doubted, compareFindings)
 	slices.SortStableFunc(res.Leads, compareFindings)

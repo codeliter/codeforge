@@ -1,0 +1,13 @@
+{
+  "fingerprint": "e0f11df61bf123afc70ff2076f65caa1d030c36d40ad57853eb9b99b9529e5c6",
+  "models": [
+    "subscriptions/claude-sonnet-5-6",
+    "deepseek/deepseek-v4-pro"
+  ],
+  "cases": 4,
+  "runs": 4,
+  "recall": 0.99,
+  "agreement": 0.98,
+  "overlap": 0.7,
+  "late": 0.42
+}

@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,7 +96,8 @@ func TestProve(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := proofRepo(t)
 			res, p := Prove(t.Context(), repo, "main", "brief", proofWriter{answer: tt.answer}, run, JuryResult{Leads: tt.leads}, JuryOptions{})
-			p.Tests, p.Answer = nil, ""
+			require.Equal(t, tt.name == "a test that does not compile proves nothing", strings.Contains(p.Broken, "undefinedCall"), "the gate says why no test ran")
+			p.Tests, p.Answer, p.Broken = nil, "", ""
 			require.Equal(t, tt.want, p)
 			require.Equal(t, tt.blocked, !res.Passed())
 			if tt.blocked {
@@ -107,6 +109,84 @@ func TestProve(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist, "the repository is never written")
 		})
 	}
+}
+
+// TestProve_RunsInThisRepository runs a proof in codeforge's own module, with its dependencies and the go version it asks
+// for: every proof once failed here because the installed go was older than go.mod's, and nothing said so.
+func TestProve_RunsInThisRepository(t *testing.T) {
+	skipInWorkSandbox(t, "proof tests start a sandbox of their own")
+	run := SandboxedGo(t.Context())
+	if run == nil {
+		t.Skip("no OS sandbox here")
+	}
+	repo, err := filepath.Abs("../..")
+	require.NoError(t, err)
+	code := "package text\n\nimport (\n\t\"testing\"\n\n\t\"github.com/stretchr/testify/require\"\n)\n\nfunc TestProofRuns(t *testing.T) { require.Equal(t, 1, 2, \"it ran\") }\n"
+	got, out, failure := runProof(t.Context(), run, repo, t.TempDir(), ProofTest{Finding: 1, File: "src/text/codeforge_proof_1_test.go", Name: "TestProofRuns", Code: code})
+	require.Equal(t, testFails, got, out)
+	require.Equal(t, "it ran", failure)
+}
+
+func TestRunProof_LeavesTheToolchainToGo(t *testing.T) {
+	var env []string
+	run := func(_ context.Context, _ string, e []string, _ ...string) ([]byte, error) { env = e; return nil, nil }
+	runProof(t.Context(), run, t.TempDir(), t.TempDir(), ProofTest{Finding: 1, File: "a/a_test.go", Name: "TestA"})
+	for _, kv := range env {
+		require.NotContains(t, kv, "GOTOOLCHAIN", "a module may need a newer go than the installed one")
+	}
+}
+
+var errGoTest = errors.New("exit status 1")
+
+// goAnswers stands in for go test: each run gives the next output, and one holding FAIL is a failing run.
+func goAnswers(outs ...string) GoRunner {
+	i := 0
+	return func(context.Context, string, []string, ...string) ([]byte, error) {
+		out := outs[min(i, len(outs)-1)]
+		i++
+		if strings.Contains(out, "FAIL") || strings.Contains(out, "go: ") {
+			return []byte(out), errGoTest
+		}
+		return []byte(out), nil
+	}
+}
+
+func TestProve_ATestDecidesABlockerNoSecondRunRepeated(t *testing.T) {
+	f := Finding{File: "page/page.go", Line: 4, What: "r: the last item is dropped"}
+	other := Finding{File: "page/page.go", Line: 1, What: "r: both raised this"}
+	answer := proofBlock("1", "page/proof_test.go", "TestProofA", keepsAll)
+	prove := func(run GoRunner) (JuryResult, Proof) {
+		return Prove(t.Context(), proofRepo(t), "main", "brief", proofWriter{answer: answer}, run,
+			JuryResult{Blocking: []Finding{other, f}, Unrepeated: []Finding{f}}, JuryOptions{})
+	}
+	res, p := prove(goAnswers("ok  \tproof/page"))
+	require.Equal(t, 1, p.Refuted)
+	require.Equal(t, []Finding{other}, res.Blocking, "a passing test takes only its own finding off")
+	require.Len(t, res.Doubted, 1, "it is shown, never dropped")
+	require.Contains(t, res.Doubted[0].What, "TestProofA tests it and passes")
+
+	res, p = prove(goAnswers("--- FAIL: TestProofA (0.00s)\n    a_test.go:9: got 2\nFAIL", "ok  \tproof/page"))
+	require.Equal(t, 1, p.Proven)
+	require.Len(t, res.Blocking, 2)
+	require.Contains(t, res.Blocking[1].What, "proven: TestProofA")
+
+	newCode := []string{"--- FAIL: TestProofA (0.00s)\n    a_test.go:9: got 2\nFAIL", "FAIL\tproof/page [build failed]"}
+	res, p = prove(goAnswers(newCode...))
+	require.Equal(t, Proof{Ran: true, Tried: 1, Written: 1, Shown: 1}, Proof{Ran: p.Ran, Tried: p.Tried, Written: p.Written, Proven: p.Proven, Shown: p.Shown})
+	require.Len(t, res.Blocking, 2, "it blocked before the test and still does")
+	res, p = Prove(t.Context(), proofRepo(t), "main", "brief", proofWriter{answer: answer}, goAnswers(newCode...), JuryResult{Leads: []Finding{f}}, JuryOptions{})
+	require.True(t, res.Passed(), "what a test of new code expects is the writer's word, so a lead stays a lead")
+	require.Contains(t, res.Leads[0].What, "shown in new code: TestProofA")
+	res, _ = Prove(t.Context(), proofRepo(t), "main", "brief", proofWriter{answer: answer}, goAnswers(newCode...), JuryResult{Should: []Finding{f}, Suspects: []Finding{f}}, JuryOptions{})
+	require.False(t, res.Passed(), "a wrong condition in new code blocks")
+	res, _ = Prove(t.Context(), proofRepo(t), "main", "brief", proofWriter{answer: answer}, goAnswers(newCode...), JuryResult{Should: []Finding{f}, Suspects: []Finding{f}}, lateOpts())
+	require.True(t, res.Passed(), "not in a follow-up round, on code the last round let pass")
+	res, _ = Prove(t.Context(), proofRepo(t), "main", "brief", proofWriter{answer: answer}, goAnswers(newCode[0], "ok"), JuryResult{Leads: []Finding{f}}, lateOpts())
+	require.False(t, res.Passed(), "what the change broke blocks in any round")
+
+	res, p = prove(goAnswers("go: go.mod requires go >= 9.9 (running go 1.27; GOTOOLCHAIN=local)"))
+	require.Len(t, res.Blocking, 2, "a test that cannot run is no evidence")
+	require.Contains(t, p.Broken, "go.mod requires go >= 9.9", "and the gate says why")
 }
 
 func TestProve_TheSandboxRefusesWritesToTheTree(t *testing.T) {
