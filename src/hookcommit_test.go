@@ -1,7 +1,6 @@
 package src
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -90,15 +89,13 @@ func TestHook_PlanAndExpertWaitForTheirAnswers(t *testing.T) {
 }
 
 func TestHook_AReplyThatEditedEndsWithTheWalkthroughQuestion(t *testing.T) {
-	old := uncommitted
-	t.Cleanup(func() { uncommitted = old })
-	dirty := true
-	uncommitted = func(context.Context, string) bool { return dirty }
-	end := func(t *testing.T, log string) string {
+	dirty, clean := committedRepo(t), committedRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dirty, "a.go"), []byte("package b\n"), 0o600))
+	end := func(t *testing.T, repo, log string) string {
 		t.Helper()
 		path := filepath.Join(t.TempDir(), "session.jsonl")
 		require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-		raw, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "final_response", "cwd": "/", "transcript_path": path, "tool_input": map[string]string{"answer": "Done."}})
+		raw, err := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "final_response", "cwd": repo, "transcript_path": path, "tool_input": map[string]string{"answer": "Done."}})
 		require.NoError(t, err)
 		return string(raw)
 	}
@@ -130,11 +127,15 @@ func TestHook_AReplyThatEditedEndsWithTheWalkthroughQuestion(t *testing.T) {
 			if !tc.headed {
 				t.Setenv(noAskEnv, "1")
 			}
-			dirty = !tc.clean
+			repo := dirty
+			if tc.clean {
+				repo = clean
+			}
 			var stderr strings.Builder
-			code := runHook(t.Context(), t.TempDir(), strings.NewReader(end(t, tc.log)), &stderr)
+			code := runHook(t.Context(), t.TempDir(), strings.NewReader(end(t, repo, tc.log)), &stderr)
 			if tc.blocked {
 				require.Equal(t, hookExitBlock, code)
+				require.Contains(t, stderr.String(), "This comes from codeforge, which the user runs this session in")
 				require.Contains(t, stderr.String(), "Open the changes in my IDE")
 				return
 			}

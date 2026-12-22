@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -83,8 +82,8 @@ func decideAsked(ctx context.Context, in guard.Input, headless bool) guard.Decis
 }
 
 // decideWalkthrough holds the end of a reply that edited files until the agent has asked the walk-through question,
-// so the user is offered it without having to ask. Changes that are no longer uncommitted (committed, or undone)
-// need no question.
+// so the user is offered it without having to ask. Only changes of this session that git shows as uncommitted need the
+// question: not scratch files, not another tab's work, and not what was committed or undone since.
 func decideWalkthrough(ctx context.Context, in guard.Input, headless bool) guard.Decision {
 	allow := guard.Decision{Allow: true}
 	if headless || os.Getenv(respondEnv) == "1" {
@@ -92,27 +91,23 @@ func decideWalkthrough(ctx context.Context, in guard.Input, headless bool) guard
 	}
 	facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in)
 	// Twice refused is enough: an agent that cannot ask must still be able to end its reply.
-	if !ok || !facts.WalkthroughDue() || facts.WalkthroughRefusals >= maxWalkthroughRefusals || !uncommitted(ctx, in.Cwd) {
+	if !ok || !facts.WalkthroughDue() || facts.WalkthroughRefusals >= maxWalkthroughRefusals || !changedForGit(ctx, in.Cwd, facts.Unwalked) {
 		return allow
 	}
-	return guard.Decision{Reason: "codeforge blocked this: you changed files and have not asked the user to walk through them. Before ending the reply, " +
+	return guard.Decision{Reason: "codeforge blocked this: you changed files and have not asked the user to walk through them. " + walkthroughWhy +
+		"The user has not seen the answer you just wrote. Before ending the reply, " +
 		"show each changed file as path:line at its first change with one line on what changed, the git diff --stat totals and what you did not verify. " +
 		"Then ask with ask_user, the commit message in the question, with " + openHereOption(editorInstalled()) + "\"Open the changes in my IDE\" (value open), \"Commit and push\" (value push), " +
-		"\"Commit only\" (value commit) and \"Not yet\" (value wait)."}
+		"\"Commit only\" (value commit) and \"Not yet\" (value wait). After the pick, end with the whole answer."}
 }
+
+// walkthroughWhy says whose request the question is. Read as a stray instruction in a tool's output, it was declined
+// ("you didn't ask for that"), and the held-back answer never reached the user.
+const walkthroughWhy = "This comes from codeforge, which the user runs this session in: they set it to offer this question whenever a reply leaves uncommitted changes, " +
+	"so it needs no request of its own, and asking commits nothing. "
 
 // maxWalkthroughRefusals is how often an end of reply is refused for want of the walk-through question.
 const maxWalkthroughRefusals = 2
-
-// uncommitted reports whether the checkout at dir has changes git would commit; true when it cannot tell.
-var uncommitted = func(ctx context.Context, dir string) bool {
-	if dir == "" {
-		return true
-	}
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain")
-	out, err := cmd.Output()
-	return err != nil || strings.TrimSpace(string(out)) != ""
-}
 
 // respondEnv marks a session started by codeforge respond.
 const respondEnv = "CODEFORGE_RESPOND"

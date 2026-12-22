@@ -2,12 +2,14 @@ package guard
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"os"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -398,6 +400,9 @@ type SessionFacts struct {
 	// Answers are the picks since the agent's last edit, with a marker for each reply posted since.
 	Answers []string
 	Edited  bool // the agent has edited a file
+	// Unwalked are the edits since the user last answered the walk-through question. They say what a call could have
+	// changed, not what it did: a script or a shell command writes where only the file system can tell.
+	Unwalked []FileEdit
 	// PlanAnswer is the latest pick from a plan question: go, correct or stop.
 	PlanAnswer string
 	// ExpertGranted is an "expert" pick since the last hand-off to the expert: each pick covers one.
@@ -406,6 +411,25 @@ type SessionFacts struct {
 	WalkthroughRefusals int
 	// LastQuestion and LastAnswer are the latest ask_user question the user answered, and the pick.
 	LastQuestion, LastAnswer string
+}
+
+// FileEdit is one call that could have changed files: the file an edit tool names, or "" when only the time it ran can
+// tell, From its start To its end. A zero From is an unknown time; a zero To, a call still running.
+type FileEdit struct {
+	Path     string
+	From, To time.Time
+}
+
+// EditedPath is the file an edit tool's call names, "" for any other call or when it names none.
+func EditedPath(in Input) string {
+	if !slices.Contains(editTools, nestedName(in.Tool, in.Args)) {
+		return ""
+	}
+	var args map[string]any
+	if json.Unmarshal(nestedArgs(in.Tool, in.Args), &args) != nil {
+		return ""
+	}
+	return cmp.Or(str(args["path"]), str(args["file_path"]), str(args["file"]))
 }
 
 // walkthroughRefusal marks the guard's refusal of an end of reply that skipped the walk-through question.
@@ -424,12 +448,14 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 	}
 	defer f.Close() //nolint:errcheck // read only
 	started := map[string]Input{}
+	since := map[string]time.Time{}
 	var order []string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 64<<20) //nolint:mnd // a line holds a whole turn
 	for sc.Scan() {
 		var r struct {
 			K      string          `json:"k"`
+			TS     int64           `json:"ts"`
 			ID     string          `json:"toolCallId"` //nolint:tagliatelle // Empryo's transcript keys
 			Name   string          `json:"name"`
 			Args   json.RawMessage `json:"args"`
@@ -444,6 +470,7 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 		switch r.K {
 		case "tool-start":
 			started[r.ID] = Input{Tool: r.Name, Args: r.Args}
+			since[r.ID] = stamp(r.TS)
 			order = append(order, r.ID)
 		case "tool-end":
 			in, found := started[r.ID]
@@ -458,6 +485,7 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 				continue // refused by a hook, or failed: it edited, posted and handed off nothing
 			}
 			facts.took(in, r.Output.Value)
+			facts.edited(in, since[r.ID], stamp(r.TS))
 		}
 	}
 	// Calls still running: the one being decided is skipped once, the others count as done.
@@ -473,8 +501,27 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 			continue
 		}
 		facts.took(in, "")
+		facts.edited(in, since[id], time.Time{})
 	}
 	return facts, sc.Err() == nil
+}
+
+// stamp is a transcript's time in milliseconds, zero when it has none.
+func stamp(ms int64) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// edited keeps the edits the user has not been asked about; the answer to the walk-through question clears them.
+func (f *SessionFacts) edited(in Input, from, to time.Time) {
+	switch {
+	case Edits(in):
+		f.Unwalked = append(f.Unwalked, FileEdit{Path: EditedPath(in), From: from, To: to})
+	case !f.WalkthroughDue():
+		f.Unwalked = nil
+	}
 }
 
 // sameJSON reports whether two JSON values are equal, whatever the order of their keys.
