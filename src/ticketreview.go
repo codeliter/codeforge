@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/codeliter/codeforge/src/config"
+	"github.com/codeliter/codeforge/src/guard"
 	"github.com/codeliter/codeforge/src/review"
 )
 
@@ -16,7 +17,10 @@ const (
 	// maxGateRounds bounds how often codeforge sends blocking findings back to the agent before handing over: the
 	// gate's own cap, so the loop never ends on a run the gate refuses.
 	maxGateRounds = review.MaxGateRuns
-	gateFixPrompt = "codeforge gate found blocking issues in your change. Fix every Blocking finding below, re-run the build, lint and tests, and stop. Do not open the PR.\n\n<gate>\n%s\n</gate>"
+	gateFixPrompt = "codeforge gate reported blocking issues in your change. Check each Blocking finding below against the code before changing anything: " +
+		"the reviewer can be wrong. Fix every real one in one batch, and treat one you cannot settle as real. When a finding is wrong, leave that code as it is " +
+		"and give the finding's path:line and your evidence in your final answer; the user decides on it. Then re-run the build, lint and tests of what you changed, " +
+		"and stop. Do not open the PR.\n\n<gate>\n%s\n</gate>"
 )
 
 // gateRunner reviews the working tree and returns the report and whether it passed.
@@ -27,8 +31,9 @@ type engineTurn func(ctx context.Context, prompt string) error
 
 // ticketReviewLoop runs the review gate after the ticket's implementation turn, and gives blocking findings back to
 // the agent until the gate passes or the rounds run out. It never blocks the TUI from opening: a failing or broken
-// gate is reported, and the user continues from there.
-func ticketReviewLoop(ctx context.Context, gate gateRunner, fix engineTurn, w io.Writer) {
+// gate is reported, and the user continues from there. tree identifies the working tree: when a turn leaves it as it was,
+// the agent judged every finding wrong, and another review of the same code would only spend a run.
+func ticketReviewLoop(ctx context.Context, gate gateRunner, fix engineTurn, tree func(context.Context) string, w io.Writer) {
 	for round := 1; round <= maxGateRounds; round++ {
 		fmt.Fprintf(w, "codeforge: reviewing the change (round %d of %d)...\n", round, maxGateRounds)
 		report, passed, err := gate(ctx)
@@ -50,8 +55,13 @@ func ticketReviewLoop(ctx context.Context, gate gateRunner, fix engineTurn, w io
 			return
 		}
 		fmt.Fprintln(w, "codeforge: sending the blocking findings back to the agent...")
+		before := tree(ctx)
 		if err := fix(ctx, fmt.Sprintf(gateFixPrompt, strings.TrimSpace(report))); err != nil {
 			fmt.Fprintln(w, "codeforge: fixing the findings failed:", err)
+			return
+		}
+		if before != "" && tree(ctx) == before {
+			fmt.Fprintln(w, "codeforge: the agent changed nothing, so the gate is not run again. Its reasons are in the session; accept a finding there (`codeforge gate accept PATH:LINE REASON`) or have it fixed.")
 			return
 		}
 	}
@@ -83,9 +93,26 @@ func sessionTurn(home, bin, id string) engineTurn {
 	}
 }
 
+// workingTree identifies the working tree the session works in, or "" when it cannot be read.
+func workingTree(ctx context.Context) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	repo, err := guard.RepoRoot(ctx, wd)
+	if err != nil {
+		return ""
+	}
+	id, err := guard.TreeID(ctx, repo)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
 // ticketAfterTask is the step launch runs between the ticket's first turn and opening the TUI.
 func ticketAfterTask(home, bin string, cfg config.Config) func(ctx context.Context, id string) {
 	return func(ctx context.Context, id string) {
-		ticketReviewLoop(ctx, codeforgeGate(home, bin, cfg), sessionTurn(home, bin, id), os.Stderr)
+		ticketReviewLoop(ctx, codeforgeGate(home, bin, cfg), sessionTurn(home, bin, id), workingTree, os.Stderr)
 	}
 }

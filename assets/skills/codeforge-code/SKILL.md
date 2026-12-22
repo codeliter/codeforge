@@ -40,7 +40,7 @@ Good: `// MULTI/EXEC so INCR never lands without its EXPIRE`
 ## Efficient by default
 - Batch independent lookups, read only the relevant code, and reuse results instead of repeating searches or checks. Stop investigating when there is enough evidence to act.
 - Prefer direct tools and local checks over extra model calls. Delegate only when it saves meaningful time or context; use low effort for helper searches. No routine panels or speculative parallel agents unless the selected workflow requires them.
-- Run scoped verification first; broaden checks when the affected code or risk calls for it. Never skip necessary quality or security checks just to save tokens.
+- Verify once, at the right size: run the tests of the packages you changed when the change is done, and the full suite once at the end. After a fix, re-run only what failed; do not re-run what already passed unless the code it covers changed since. Benchmark or compare old and new behaviour only when the task is about that or the user asks. Check as much as it takes for a bug that is hard to reproduce or a risky change (a migration, concurrency, security, data loss), and never skip a needed quality or security check to save time.
 - Keep plans and responses short. Complete the requested scope without speculative extras.
 
 ## Done means
