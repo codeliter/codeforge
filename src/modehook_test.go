@@ -106,6 +106,33 @@ func TestPostEdit_RemindsTheAgentAfterAnEdit(t *testing.T) {
 	require.Empty(t, run("respond", "edit_file", `{"path":"a.go"}`), "respond's view shows its fixes itself")
 }
 
+func TestModeHint_IntroducesTheHooksWhereNoProfileDoes(t *testing.T) {
+	run := func(agent, mode, respond, noAsk string) string {
+		t.Setenv(modeEnv, mode)
+		t.Setenv(modeJudgeEnv, "")
+		t.Setenv(noAskEnv, noAsk)
+		t.Setenv(respondEnv, respond)
+		payload, err := json.Marshal(map[string]string{"prompt": "fix the alert", "transcript_path": modeSession(t, "hello", "tui", agent, false)})
+		require.NoError(t, err)
+		r, w, err := os.Pipe()
+		require.NoError(t, err)
+		_, err = w.Write(payload)
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		oldIn, oldOut := os.Stdin, hookOut
+		defer func() { os.Stdin, hookOut = oldIn, oldOut }()
+		var out strings.Builder
+		os.Stdin, hookOut = r, &out
+		require.Equal(t, 0, ModeHint(t.Context()))
+		return out.String()
+	}
+	require.Contains(t, run("", modeWork, "", ""), "codeforge-hooks", "a tab with no profile")
+	require.Empty(t, run("codeforge-work", modeWork, "", ""), "the profile's own prompt says it")
+	require.Empty(t, run("", "", "", ""), "a session codeforge did not start")
+	require.Empty(t, run("", modeWork, "1", ""), "respond asks no walk-through")
+	require.Empty(t, run("", modeWork, "", "1"), "nobody to ask")
+}
+
 func TestFirstMessage(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
