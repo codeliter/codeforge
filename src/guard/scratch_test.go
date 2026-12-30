@@ -51,7 +51,7 @@ func TestReadSessionFacts_AScratchFileKeepsThePick(t *testing.T) {
 		p := filepath.Join(t.TempDir(), "log.jsonl")
 		log := line("a", "ask_user", `{}`, "User selected: "+pick) + line("b", "edit_file", `{"path":"`+path+`"}`, "ok")
 		require.NoError(t, os.WriteFile(p, []byte(log), 0o600))
-		got, ok := WalkthroughAnswers(p)
+		got, ok := answersSinceEdit(p)
 		require.True(t, ok)
 		return got
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codeliter/codeforge/src/guard"
 	"github.com/codeliter/codeforge/src/jobs"
 )
 
@@ -177,6 +178,26 @@ const (
 	launchPIDEnv = "CODEFORGE_LAUNCH_PID"
 	launchDirEnv = "CODEFORGE_LAUNCH_DIR"
 )
+
+// jobRewrite is a shell call that runs codeforge job, with the launch named for it: Empryo gives CODEFORGE_ variables to
+// hooks only, and without them the job cannot find the session its result goes back to. It is nil for any other call.
+func jobRewrite(in guard.Input) map[string]any {
+	if !slices.Contains([]string{"Bash", "shell", "Shell"}, in.Tool) {
+		return nil
+	}
+	var args map[string]any
+	if json.Unmarshal(in.Args, &args) != nil {
+		return nil
+	}
+	line, _ := args["command"].(string) //nolint:errcheck // a missing command runs no job
+	launcher, err := strconv.Atoi(os.Getenv(launchPIDEnv))
+	launchDir := os.Getenv(launchDirEnv)
+	if err != nil || launcher <= 1 || launchDir == "" || !guard.ReadSandboxLine(line).Job {
+		return nil
+	}
+	args["command"] = fmt.Sprintf("export %s=%d %s=%s; %s", launchPIDEnv, launcher, launchDirEnv, shellQuote(launchDir), line)
+	return args
+}
 
 // processParents is every running process's parent; tests replace it.
 var processParents = func(ctx context.Context) map[int]int {

@@ -30,8 +30,10 @@ func startRunnerProcess(ctx context.Context, st jobs.Store, j *jobs.Job) error {
 	// The runner outlives this command: nothing here may stop it.
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), self, "job", "run", j.ID)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = j.Dir, logFile, logFile
+	// It also outlives the window, so it does not carry which launch that was.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, launchMarker+"=") || strings.HasPrefix(kv, humanLaunchMarker+"=") || strings.HasPrefix(kv, noAskEnv+"=")
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains([]string{launchMarker, humanLaunchMarker, noAskEnv, launchPIDEnv, launchDirEnv}, name)
 	})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

@@ -371,14 +371,6 @@ const (
 	skipped      = "\x00skipped" // the user skipped a question
 )
 
-// WalkthroughAnswers are the user's picks from ask_user questions since the agent's last edit in the transcript at
-// path: when the change was last touched, every earlier answer is about another change. ok is false when the
-// transcript cannot be read.
-func WalkthroughAnswers(path string, current ...Input) (answers []string, ok bool) {
-	f, ok := ReadSessionFacts(path, current...)
-	return f.Answers, ok
-}
-
 // CommitAllowed reports whether the answers let the agent commit, and push.
 func CommitAllowed(answers []string) (commit, push bool) {
 	push = slices.Contains(answers, AnswerPush)
@@ -399,7 +391,11 @@ func PostAllowed(answers []string) bool {
 type SessionFacts struct {
 	// Answers are the picks since the agent's last edit, with a marker for each reply posted since.
 	Answers []string
-	Edited  bool // the agent has edited a file
+	// Held are the earlier picks, each with the calls since that could have changed files. A call is judged by its text,
+	// which cannot tell a script that only reads from one that writes, so whether the pick still stands is for the file
+	// system to say (see Standing).
+	Held   []HeldPick
+	Edited bool // the agent has edited a file
 	// Unwalked are the edits since the user last answered the walk-through question. They say what a call could have
 	// changed, not what it did: a script or a shell command writes where only the file system can tell.
 	Unwalked []FileEdit
@@ -411,6 +407,30 @@ type SessionFacts struct {
 	WalkthroughRefusals int
 	// LastQuestion and LastAnswer are the latest ask_user question the user answered, and the pick.
 	LastQuestion, LastAnswer string
+	prOpened                 bool // the "pr" pick opened its pull request
+}
+
+// HeldPick is a pick made before calls that could have changed files.
+type HeldPick struct {
+	Answer string
+	Since  []FileEdit
+}
+
+// Standing are the picks that count now: those since the last edit, and the earlier ones whose later edits changed
+// nothing, as changed tells.
+func (f SessionFacts) Standing(changed func([]FileEdit) bool) []string {
+	var out []string
+	last, stands := -1, false
+	for _, h := range f.Held {
+		// Every held pick gets each later edit (hold), so as many edits means the same ones: one look at the files does.
+		if len(h.Since) != last {
+			last, stands = len(h.Since), !changed(h.Since)
+		}
+		if stands {
+			out = append(out, h.Answer)
+		}
+	}
+	return append(out, f.Answers...)
 }
 
 // FileEdit is one call that could have changed files: the file an edit tool names, or "" when only the time it ran can
@@ -449,13 +469,33 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 	defer f.Close() //nolint:errcheck // read only
 	started := map[string]Input{}
 	since := map[string]time.Time{}
+	turnOf := map[string][2]string{}
 	var order []string
+	// A call cut off with its turn never logs an end. It is over when its tab's next turn begins: left running, it would
+	// undo every answer the user gives from then on.
+	settle := func(tab, turn string, at time.Time) {
+		order = slices.DeleteFunc(order, func(id string) bool {
+			in, running := started[id]
+			if !running {
+				return true
+			}
+			if turn == "" || turnOf[id][0] != tab || turnOf[id][1] == turn {
+				return false
+			}
+			delete(started, id)
+			facts.took(in, "", since[id], at)
+			facts.edited(in, since[id], at)
+			return true
+		})
+	}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 64<<20) //nolint:mnd // a line holds a whole turn
 	for sc.Scan() {
 		var r struct {
 			K      string          `json:"k"`
 			TS     int64           `json:"ts"`
+			Tab    string          `json:"tabId"`      //nolint:tagliatelle // Empryo's transcript keys
+			Turn   string          `json:"turnId"`     //nolint:tagliatelle // Empryo's transcript keys
 			ID     string          `json:"toolCallId"` //nolint:tagliatelle // Empryo's transcript keys
 			Name   string          `json:"name"`
 			Args   json.RawMessage `json:"args"`
@@ -469,6 +509,8 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 		}
 		switch r.K {
 		case "tool-start":
+			settle(r.Tab, r.Turn, stamp(r.TS))
+			turnOf[r.ID] = [2]string{r.Tab, r.Turn}
 			started[r.ID] = Input{Tool: r.Name, Args: r.Args}
 			since[r.ID] = stamp(r.TS)
 			order = append(order, r.ID)
@@ -484,8 +526,12 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 				}
 				continue // refused by a hook, or failed: it edited, posted and handed off nothing
 			}
-			facts.took(in, r.Output.Value)
-			facts.edited(in, since[r.ID], stamp(r.TS))
+			end := stamp(r.TS)
+			if strings.Contains(r.Output.Value, "Background job job-") {
+				end = time.Time{} // it went on in the background: when it ends is not known here
+			}
+			facts.took(in, r.Output.Value, since[r.ID], end)
+			facts.edited(in, since[r.ID], end)
 		}
 	}
 	// Calls still running: the one being decided is skipped once, the others count as done.
@@ -496,11 +542,11 @@ func ReadSessionFacts(path string, current ...Input) (facts SessionFacts, ok boo
 			continue
 		}
 		// Matched by its arguments: the hook names some tools as Claude Code does (dispatch arrives as Agent).
-		if !skipped && sameJSON(nestedArgs(in.Tool, in.Args), nestedArgs(current[0].Tool, current[0].Args)) {
+		if !skipped && loggedAs(nestedArgs(in.Tool, in.Args), nestedArgs(current[0].Tool, current[0].Args)) {
 			skipped = true
 			continue
 		}
-		facts.took(in, "")
+		facts.took(in, "", since[id], time.Time{})
 		facts.edited(in, since[id], time.Time{})
 	}
 	return facts, sc.Err() == nil
@@ -524,13 +570,72 @@ func (f *SessionFacts) edited(in Input, from, to time.Time) {
 	}
 }
 
-// sameJSON reports whether two JSON values are equal, whatever the order of their keys.
-func sameJSON(a, b json.RawMessage) bool {
+// loggedAs reports whether logged is how the transcript shows the arguments args, whatever the order of their keys.
+// Empryo cuts a long text there and says how much is missing.
+func loggedAs(logged, args json.RawMessage) bool {
 	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return string(a) == string(b)
+	if json.Unmarshal(logged, &x) != nil || json.Unmarshal(args, &y) != nil {
+		return string(logged) == string(args)
 	}
-	return reflect.DeepEqual(x, y)
+	return sameLogged(x, y)
+}
+
+// cutText is the end of a text the transcript cut short: "… (+558 chars)".
+var cutText = regexp.MustCompile(`… \(\+\d+ chars\)$`)
+
+func sameLogged(logged, full any) bool {
+	switch l := logged.(type) {
+	case string:
+		f, ok := full.(string)
+		if !ok {
+			return false
+		}
+		cut := cutText.FindStringIndex(l)
+		return l == f || cut != nil && len(f) > cut[0] && strings.HasPrefix(f, l[:cut[0]])
+	case map[string]any:
+		f, ok := full.(map[string]any)
+		if !ok || len(l) != len(f) {
+			return false
+		}
+		for k, v := range l {
+			if w, found := f[k]; !found || !sameLogged(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		f, ok := full.([]any)
+		return ok && slices.EqualFunc(l, f, sameLogged)
+	}
+	return reflect.DeepEqual(logged, full)
+}
+
+// pickOf is what the user picked in an ask_user call, by its value. An option worded as codeforge asks for it counts as
+// that pick whatever value the agent gave it.
+func pickOf(in Input, value string) string {
+	var a struct {
+		Options []struct {
+			Label string `json:"label"`
+			Value string `json:"value"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(nestedArgs(in.Tool, in.Args), &a) //nolint:errcheck // a question without options has no labels
+	for _, o := range a.Options {
+		if o.Value != value {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(o.Label)) {
+		case "commit and push":
+			return AnswerPush
+		case "commit only":
+			return AnswerCommit
+		case "open the draft pr":
+			return AnswerPR
+		case "post it":
+			return AnswerPost
+		}
+	}
+	return value
 }
 
 // askLabels are the option labels of an ask_user call, lower case.
@@ -548,8 +653,11 @@ func askLabels(in Input) []string {
 	return out
 }
 
+// runToolNote is the line Empryo adds to the answer of a question asked through run_tool.
+const runToolNote = "\n[ask_user is in your tool list"
+
 // took records one call: an answer, or what an edit, a post or a hand-off used up. A call can do several at once.
-func (f *SessionFacts) took(in Input, output string) {
+func (f *SessionFacts) took(in Input, output string, from, to time.Time) {
 	if nestedName(in.Tool, in.Args) == "ask_user" {
 		v, picked := strings.CutPrefix(output, "User selected: ")
 		if !picked {
@@ -558,8 +666,16 @@ func (f *SessionFacts) took(in Input, output string) {
 			}
 			return
 		}
-		v = strings.TrimSpace(v)
+		v, _, _ = strings.Cut(v, runToolNote)
+		v = pickOf(in, strings.TrimSpace(v))
 		f.Answers = append(f.Answers, v)
+		switch v {
+		case AnswerPR:
+			f.prOpened = false
+		case AnswerPush, AnswerCommit:
+			// The new pick is about the change as it is now, and decides alone: an older "push" never widens a "commit".
+			f.Held = slices.DeleteFunc(f.Held, func(h HeldPick) bool { return h.Answer == AnswerPush || h.Answer == AnswerCommit })
+		}
 		var q struct {
 			Question string `json:"question"`
 		}
@@ -580,17 +696,34 @@ func (f *SessionFacts) took(in Input, output string) {
 	}
 	if Edits(in) {
 		f.Edited = true
-		f.Answers = nil // the change moved on: earlier answers were about what it was
+		f.hold(FileEdit{Path: EditedPath(in), From: from, To: to})
 		f.WalkthroughRefusals = 0
 	} else if writesOnlyScratch(in) {
 		// The text of a reply can come from a scratch file, and it goes up at once: a pick covers the text shown with it.
 		f.Answers = slices.DeleteFunc(f.Answers, func(a string) bool { return a == AnswerPost })
+		f.Held = slices.DeleteFunc(f.Held, func(h HeldPick) bool { return h.Answer == AnswerPost })
+	}
+	if OpensPR(in) {
+		f.prOpened = true
 	}
 	for range Posts(in) {
 		f.Answers = append(f.Answers, posted) // a "post" answer covers one reply, the one that went up
 	}
 	if ExpertHandOffs(in) > 0 {
 		f.ExpertGranted = false
+	}
+}
+
+// hold sets the answers so far aside: they were about the change before edit, if edit changed it.
+func (f *SessionFacts) hold(edit FileEdit) {
+	for _, a := range f.Answers {
+		if a != AnswerPR || !f.prOpened { // a pick that opened its pull request does not open the next change's
+			f.Held = append(f.Held, HeldPick{Answer: a})
+		}
+	}
+	f.Answers = nil
+	for i := range f.Held {
+		f.Held[i].Since = append(f.Held[i].Since, edit)
 	}
 }
 

@@ -161,7 +161,7 @@ func TestSessionFacts_AnAnswerOnTheOwnersBehalfIsNoPick(t *testing.T) {
 	log := `{"k":"tool-start","toolCallId":"q","name":"ask_user","args":{"options":[{"label":"Commit and push","value":"push"}]}}` + "\n" +
 		`{"k":"tool-end","toolCallId":"q","output":{"type":"text","value":` + string(answer) + `}}` + "\n"
 	require.NoError(t, os.WriteFile(path, []byte(log), 0o600))
-	answers, ok := WalkthroughAnswers(path)
+	answers, ok := answersSinceEdit(path)
 	require.True(t, ok)
 	commit, push := CommitAllowed(answers)
 	require.False(t, commit)
@@ -317,6 +317,12 @@ func TestOpensPR(t *testing.T) {
 	require.False(t, PRAllowed([]string{"push"}), "pushing is not opening a PR")
 }
 
+// answersSinceEdit are the picks since the last call that could have changed files.
+func answersSinceEdit(path string, current ...Input) ([]string, bool) {
+	f, ok := ReadSessionFacts(path, current...)
+	return f.Answers, ok
+}
+
 func TestPostsReply(t *testing.T) {
 	for command, want := range map[string]bool{
 		"gh api repos/o/r/pulls/7/comments/123/replies -f body='Fixed in abc.'":  true,
@@ -378,18 +384,18 @@ func TestCommitAllowed_OnlyAPickSinceTheLastEditCounts(t *testing.T) {
 		{"a question asked through run_tool", []string{"edit", "ask-deferred:push"}, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			answers, ok := WalkthroughAnswers(transcript(t, tc.events...))
+			answers, ok := answersSinceEdit(transcript(t, tc.events...))
 			require.True(t, ok)
 			commit, push := CommitAllowed(answers)
 			require.Equal(t, []bool{tc.commit, tc.push}, []bool{commit, push})
 		})
 	}
-	answers, ok := WalkthroughAnswers(transcript(t, "ask:post", "posted"))
+	answers, ok := answersSinceEdit(transcript(t, "ask:post", "posted"))
 	require.True(t, ok)
 	require.False(t, PostAllowed(answers), "one answer posts one reply")
-	answers, _ = WalkthroughAnswers(transcript(t, "ask:post", "posted", "ask:post"))
+	answers, _ = answersSinceEdit(transcript(t, "ask:post", "posted", "ask:post"))
 	require.True(t, PostAllowed(answers))
-	_, ok = WalkthroughAnswers(filepath.Join(t.TempDir(), "missing.jsonl"))
+	_, ok = answersSinceEdit(filepath.Join(t.TempDir(), "missing.jsonl"))
 	require.False(t, ok)
 	// Empryo writes a call's start before the hook runs: the call being decided has not happened yet.
 	path := transcript(t, "ask:post")
@@ -398,7 +404,7 @@ func TestCommitAllowed_OnlyAPickSinceTheLastEditCounts(t *testing.T) {
 	data = append(data, []byte(`{"k":"tool-start","toolCallId":"now","name":"shell","args":{"command":"gh pr comment 7 -b x"}}`+"\n")...)
 	require.NoError(t, os.WriteFile(path, data, 0o600))
 	current := Input{Tool: "shell", Args: json.RawMessage(`{"command":"gh pr comment 7 -b x"}`)}
-	answers, ok = WalkthroughAnswers(path, current)
+	answers, ok = answersSinceEdit(path, current)
 	require.True(t, ok)
 	require.True(t, PostAllowed(answers), "the post being decided does not use up its own answer")
 }
