@@ -25,6 +25,8 @@ var processViewers = []string{"ps", "top"}
 type SandboxLine struct {
 	// Codeforge: the line runs codeforge, which starts sandboxes of its own; macOS cannot start one inside another.
 	Codeforge bool
+	// Job: what it runs is codeforge job.
+	Job bool
 	// Viewer: the line runs ps or top, which cannot run in the sandbox.
 	Viewer bool
 	// Others: the line also runs something that could read a file: anything but those and the filters in filterFlags,
@@ -46,6 +48,7 @@ func ReadSandboxLine(command string) SandboxLine {
 			l.Others = true
 		case w[0] == "codeforge":
 			l.Codeforge = true
+			l.Job = l.Job || len(w) > 1 && w[1] == "job"
 		case slices.Contains(processViewers, w[0]):
 			l.Viewer = true
 		case stdinFilter(w[0], w[1:]):

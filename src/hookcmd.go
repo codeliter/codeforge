@@ -149,10 +149,11 @@ func decideCommit(ctx context.Context, in guard.Input, headless bool) guard.Deci
 		return guard.Decision{Reason: "codeforge blocked this: nobody is at a terminal to walk through the change, so nothing is committed, pushed or opened. " +
 			"Leave it as it is and say the question comes when the user asks."}
 	}
-	answers, ok := guard.WalkthroughAnswers(sessionTranscript(ctx, in), in)
+	facts, ok := guard.ReadSessionFacts(sessionTranscript(ctx, in), in)
 	if !ok {
 		return guard.Decision{Reason: "codeforge blocked this: the session's transcript cannot be read, so it cannot tell whether the user walked through the change. Ask them to commit it themselves."}
 	}
+	answers := facts.Standing(func(edits []guard.FileEdit) bool { return pickUndone(ctx, in, edits) })
 	canCommit, canPush := guard.CommitAllowed(answers)
 	switch {
 	case post && !guard.PostAllowed(answers):
@@ -301,10 +302,16 @@ func runHook(ctx context.Context, home string, stdin io.Reader, stderr io.Writer
 	}
 	// A work, ticket or chat session's shell call runs in the sandbox, whether it is allowed outright or asked about.
 	var updated map[string]any
+	sandboxed := false
 	if (d.Allow || d.Ask) && !reviewMode && walkthroughModes[os.Getenv(modeEnv)] {
 		var refuse string
-		if updated, refuse = sandboxRewrite(in, home); refuse != "" {
+		updated, refuse = sandboxRewrite(in, home)
+		sandboxed = updated != nil
+		switch {
+		case refuse != "":
 			d = guard.Decision{Reason: refuse}
+		case !sandboxed:
+			updated = jobRewrite(in)
 		}
 	}
 	if d.Allow {
@@ -315,7 +322,7 @@ func runHook(ctx context.Context, home string, stdin io.Reader, stderr io.Writer
 			"hookEventName": "PreToolUse",
 			"updatedInput":  updated,
 		}}); err != nil {
-			fmt.Fprintln(stderr, "codeforge guard: could not sandbox the command, blocking:", err)
+			fmt.Fprintln(stderr, "codeforge guard: could not rewrite the command, blocking:", err)
 			return hookExitBlock
 		}
 		return 0
@@ -334,6 +341,8 @@ func runHook(ctx context.Context, home string, stdin io.Reader, stderr io.Writer
 		}
 		if updated != nil {
 			answer["updatedInput"] = updated
+		}
+		if sandboxed {
 			answer["permissionDecisionReason"] = d.Reason + " If you approve, it runs in codeforge's sandbox: no reads of .env files, SSH keys or ~/.netrc."
 		}
 		if err := json.NewEncoder(hookOut).Encode(map[string]any{"hookSpecificOutput": answer}); err != nil {

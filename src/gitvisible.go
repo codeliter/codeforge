@@ -42,7 +42,26 @@ func changedForGit(ctx context.Context, cwd string, edits []guard.FileEdit) bool
 			return true
 		}
 	}
-	return len(timed) > 0 && changedDuring(ctx, cwd, timed)
+	return len(timed) > 0 && changedDuring(ctx, cwd, timed, false)
+}
+
+// pickUndone reports whether edits made after a pick changed something the call in could now commit, so the pick was about
+// another change. When where the call works cannot be read, any edit counts.
+func pickUndone(ctx context.Context, in guard.Input, edits []guard.FileEdit) bool {
+	dirs, ok := guard.RunsIn(in)
+	named := func(e guard.FileEdit) bool { return e.Path != "" }
+	timed := slices.DeleteFunc(slices.Clone(edits), named)
+	if !ok || changedForGit(ctx, in.Cwd, slices.DeleteFunc(slices.Clone(edits), func(e guard.FileEdit) bool { return !named(e) })) {
+		return true
+	}
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		if !seen[d] && len(timed) > 0 && changedDuring(ctx, d, timed, true) {
+			return true
+		}
+		seen[d] = true
+	}
+	return false
 }
 
 // uncommittedPath reports whether git shows the file at p as changed, new or deleted, in whatever repository holds it.
@@ -59,8 +78,9 @@ func uncommittedPath(ctx context.Context, p string) bool {
 	return err == nil && len(strings.TrimSpace(string(out))) > 0
 }
 
-// changedDuring reports whether an uncommitted file of the checkout at cwd changed while one of edits ran.
-func changedDuring(ctx context.Context, cwd string, edits []guard.FileEdit) bool {
+// changedDuring reports whether an uncommitted file of the checkout at cwd changed while one of edits ran. strict also
+// counts a file moved into place or given an older time then, which keeps the modification time of its content.
+func changedDuring(ctx context.Context, cwd string, edits []guard.FileEdit, strict bool) bool {
 	root, err := guard.RepoRoot(ctx, cwd)
 	if err != nil {
 		return false
@@ -80,7 +100,7 @@ func changedDuring(ctx context.Context, cwd string, edits []guard.FileEdit) bool
 			// A deleted or moved file has no time of its own: its folder changed when it went.
 			info, err = os.Stat(existingDir(filepath.Dir(p)))
 		}
-		if err == nil && ranAt(edits, info.ModTime()) {
+		if err == nil && (ranAt(edits, info.ModTime()) || strict && ranAt(edits, changeTime(info))) {
 			return true
 		}
 	}
