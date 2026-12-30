@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -113,8 +114,13 @@ func launchCommand(ctx context.Context, home, bin, mode string, args []string) (
 	}
 	// The human marker is decided here, never inherited: an agent cannot claim it by exporting it first.
 	nested := os.Getenv(launchMarker) == "1"
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, humanLaunchMarker+"=") })
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, humanLaunchMarker+"=") || strings.HasPrefix(kv, launchPIDEnv+"=") || strings.HasPrefix(kv, launchDirEnv+"=")
+	})
 	env = append(env, "EMPRYO_HOOK_ENV=CODEFORGE_*", launchMarker+"=1", "CODEFORGE_RESUME_HINT=launcher", modeEnv+"="+mode)
+	if dir, err := os.Getwd(); err == nil {
+		env = append(env, launchPIDEnv+"="+strconv.Itoa(os.Getpid()), launchDirEnv+"="+dir) // see callingSession
+	}
 	// The Codeforge morphs (assets/morphs) wake on this name: Empryo shows a morph's chips only while the variable its
 	// when.env names is set, so the "Codeforge" chip and the mode badge appear in the sessions codeforge starts, and
 	// in no other Empryo session.
