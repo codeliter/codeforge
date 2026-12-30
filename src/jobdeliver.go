@@ -151,27 +151,71 @@ type sessionRef struct {
 
 // callingSession finds the Empryo session this command runs in: the one whose writer lock names one of this process's
 // ancestors, in dir or a directory above it. Empryo gives its shell no session id, but its own process is our ancestor.
+// An Empryo that shares one engine between its windows starts hooks from that engine, which is no window's child and
+// holds no lock. The session is then the one held by a process under the codeforge that launched this window, looked
+// for where it was launched, so a command in a sibling worktree finds it too.
 func callingSession(ctx context.Context, dir string) (sessionRef, bool) {
-	ancestors := map[int]bool{}
-	for pid, n := os.Getppid(), 0; pid > 1 && n < 32; n++ {
-		ancestors[pid] = true
-		out, err := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
-		if err != nil {
-			break
-		}
-		if pid, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil {
-			break
+	parents := processParents(ctx)
+	ancestors := lineage(parents, os.Getppid())
+	if s := sessionsHeld(dir, func(pid int) bool { return slices.Contains(ancestors, pid) }); len(s) > 0 {
+		return s[0], true
+	}
+	launcher, err := strconv.Atoi(os.Getenv(launchPIDEnv))
+	launchDir := os.Getenv(launchDirEnv)
+	if err != nil || launcher <= 1 || !filepath.IsAbs(launchDir) {
+		return sessionRef{}, false
+	}
+	// Two sessions under one launch cannot be told apart, and the answers of one must never count for the other.
+	if s := sessionsHeld(launchDir, func(pid int) bool { return slices.Contains(lineage(parents, pid), launcher) }); len(s) == 1 {
+		return s[0], true
+	}
+	return sessionRef{}, false
+}
+
+// launchPIDEnv and launchDirEnv tell the hooks which codeforge process launched their window, and where.
+const (
+	launchPIDEnv = "CODEFORGE_LAUNCH_PID"
+	launchDirEnv = "CODEFORGE_LAUNCH_DIR"
+)
+
+// processParents is every running process's parent; tests replace it.
+var processParents = func(ctx context.Context) map[int]int {
+	parents := map[int]int{}
+	out, err := exec.CommandContext(ctx, "ps", "-axo", "pid=,ppid=").Output()
+	if err != nil {
+		return parents
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		var pid, parent int
+		if n, err := fmt.Sscan(line, &pid, &parent); err == nil && n == 2 { //nolint:mnd // both columns
+			parents[pid] = parent
 		}
 	}
+	return parents
+}
+
+// lineage is pid and the processes above it, nearest first.
+func lineage(parents map[int]int, pid int) []int {
+	var out []int
+	for ; pid > 1 && len(out) < 32; pid = parents[pid] {
+		out = append(out, pid)
+	}
+	return out
+}
+
+// sessionsHeld are the sessions whose writer lock names a process that held accepts, in the nearest of dir and the
+// directories above it that has any.
+func sessionsHeld(dir string, held func(pid int) bool) []sessionRef {
 	for d := dir; ; d = filepath.Dir(d) {
+		var found []sessionRef
 		entries, _ := os.ReadDir(filepath.Join(d, ".empryo", "sessions")) //nolint:errcheck // none is none
 		for _, e := range entries {
-			if pid := lockPID(filepath.Join(d, ".empryo", "sessions", e.Name())); ancestors[pid] && safeSessionID(e.Name()) {
-				return sessionRef{id: e.Name(), workspace: d, pid: pid}, true
+			if pid := lockPID(filepath.Join(d, ".empryo", "sessions", e.Name())); pid > 1 && safeSessionID(e.Name()) && held(pid) {
+				found = append(found, sessionRef{id: e.Name(), workspace: d, pid: pid})
 			}
 		}
-		if filepath.Dir(d) == d {
-			return sessionRef{}, false
+		if len(found) > 0 || filepath.Dir(d) == d {
+			return found
 		}
 	}
 }
