@@ -44,6 +44,8 @@ type sessionInfo struct {
 	Updated  time.Time
 	Turns    int
 	Cost     float64
+	First    string // the start of the user's first message
+	Last     string // the start of their latest one, empty when it is the first
 }
 
 // sessionMeta is the part of Empryo's meta.json the list reads.
@@ -167,9 +169,22 @@ func sessionOptions(sessions []sessionInfo, now time.Time, all bool) []forms.Opt
 	options := make([]forms.Option, len(sessions))
 	for i, s := range sessions {
 		label, detail := splitDetails(sessionLabel(s, now, all), all)
-		options[i] = forms.Option{Label: label, Detail: detail, Value: strconv.Itoa(i), Group: modeHeading(s.Mode)}
+		options[i] = forms.Option{Label: label, Detail: detail, Value: strconv.Itoa(i), Group: modeHeading(s.Mode), Preview: sessionPreview(s)}
 	}
 	return options
+}
+
+// sessionPreview is the excerpt the picker shows of the session under the cursor: what the user asked first, and what
+// they said last, which is where they left off.
+func sessionPreview(s sessionInfo) string {
+	var lines []string
+	if s.First != "" {
+		lines = append(lines, "First message  "+s.First)
+	}
+	if s.Last != "" {
+		lines = append(lines, "Last message   "+s.Last)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // splitDetails splits a session line into its columns and the details after them. The columns are a fixed width, so
@@ -332,7 +347,7 @@ func readSession(path, wd string) (sessionInfo, bool) {
 		}
 	}
 	var ok bool
-	s.Turns, s.Headless, ok = readSessionLog(filepath.Join(path, "session.jsonl"))
+	s.Turns, s.Headless, s.First, s.Last, ok = readSessionLog(filepath.Join(path, "session.jsonl"))
 	return s, ok
 }
 
@@ -346,20 +361,63 @@ func sessionTitle(title string) string {
 	return title
 }
 
-// readSessionLog counts the user's turns in a session log and reads whether it ran headless (a review, a gate), from
-// the log's first line. It reads line starts only, so a long log costs one pass and little memory.
-func readSessionLog(path string) (turns int, headless, ok bool) {
-	userLine, first := []byte(`{"k":"user"`), true
+// readSessionLog counts the user's turns in a session log, reads whether it ran headless (a review, a gate), from the
+// log's first line, and takes the start of the user's first message and of their latest, when that is another one. It
+// reads line starts only, so a long log costs one pass and little memory.
+func readSessionLog(path string) (turns int, headless bool, first, last string, ok bool) {
+	userLine, atTop := []byte(`{"k":"user"`), true
 	ok = sessionLogLines(path, func(line []byte) {
-		if first {
+		if atTop {
 			headless = bytes.Contains(line, []byte(`"host":"headless"`))
-			first = false
+			atTop = false
 		}
-		if bytes.HasPrefix(line, userLine) {
-			turns++
+		if !bytes.HasPrefix(line, userLine) {
+			return
+		}
+		turns++
+		switch text := messageExcerpt(line); {
+		case text == "":
+		case first == "":
+			first = text
+		default:
+			last = text
 		}
 	})
-	return turns, headless, ok
+	return turns, headless, first, last, ok
+}
+
+// messageExcerpt is the start of the message a user line of a session log shows, on one line and safe to print; empty
+// when it has no text. The line may be cut anywhere, so the text is taken up to its closing quote or the cut. A quote
+// inside a JSON string is escaped, so a message that quotes these keys is never mistaken for them.
+func messageExcerpt(line []byte) string {
+	_, ui, _ := bytes.Cut(line, []byte(`"ui":`))
+	_, raw, found := bytes.Cut(ui, []byte(`"content":"`))
+	if !found {
+		return ""
+	}
+	const maxRaw, maxExcerpt = 4096, 300
+	raw = raw[:min(maxRaw, len(raw))]
+	end := 0
+	for end < len(raw) && raw[end] != '"' {
+		size := 1
+		if raw[end] == '\\' {
+			size = len(`\n`)
+			if end+1 < len(raw) && raw[end+1] == 'u' {
+				size = len(`\u0000`)
+			}
+		}
+		if end+size > len(raw) {
+			break // an escape the cut went through
+		}
+		end += size
+	}
+	var text string
+	if json.Unmarshal(slices.Concat([]byte{'"'}, raw[:end], []byte{'"'}), &text) != nil {
+		return ""
+	}
+	// Decoding puts U+FFFD where the cut went through a character.
+	text = strings.TrimRight(text, "\uFFFD")
+	return clip(printable(strings.Join(strings.Fields(text), " ")), maxExcerpt)
 }
 
 // sessionLogLines calls each with the start of every line of a session log, in order; ok is false when the log cannot

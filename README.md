@@ -81,7 +81,7 @@ no terminal to ask on, it takes the latest; `--pick` always asks, and `codeforge
 
 To pick up earlier work, run `codeforge sessions`: it lists this directory's sessions, newest first, with when, mode,
 title, turns, time spent, cost and model, under a search box; type to narrow the list, Enter opens the session in its
-own mode. `--all` lists every project's sessions (those started at its root) and opens the one you pick in its project; `--list` prints them
+own mode. Under the list, the session you are on shows the start of your first and last messages in it. `--all` lists every project's sessions (those started at its root) and opens the one you pick in its project; `--list` prints them
 instead. Empryo's own session list does not know codeforge's modes, so use this one.
 
 ## Reviews

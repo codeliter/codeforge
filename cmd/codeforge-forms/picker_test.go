@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -168,6 +169,32 @@ func TestPicker_ASavedValueThatIsNoLongerOfferedIsNotAnswered(t *testing.T) {
 	})
 	require.Equal(t, []string{"b", "a"}, m.values(), "the saved order of what is still offered stands")
 	require.NotContains(t, m.picked, "gone")
+}
+
+func TestPicker_PreviewsTheOptionUnderTheCursorWithoutMovingTheList(t *testing.T) {
+	m := testPicker(false)
+	m.f.Options[1].Preview = "First message  fix the upload\nLast message   " + strings.Repeat("long ", 40)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	rows := m.visible()
+	require.NotContains(t, m.View(), "First message", "the option under the cursor has none")
+	require.Len(t, splitLines(m.View()), 24)
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	v := ansi.Strip(m.View())
+	require.Contains(t, v, "First message  fix the upload")
+	require.Contains(t, v, "Last message   long")
+	require.Len(t, splitLines(v), 24, "the view fills the screen and no more")
+	for _, l := range splitLines(v)[17:] {
+		require.LessOrEqual(t, ansi.StringWidth(l), 80)
+	}
+	require.Equal(t, rows, m.visible(), "the list keeps its height")
+	m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	require.NotContains(t, m.View(), "First message", "a heading has no preview")
+
+	m = testPicker(false)
+	m.f.Options[2].Preview = "First message  hi"
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
+	require.NotContains(t, m.View(), "First message", "a short screen keeps its rows for the list")
+	require.Len(t, splitLines(m.View()), 16)
 }
 
 func TestPicker_SearchesTheDetailAndUsesTheWholeWidthWithoutOne(t *testing.T) {

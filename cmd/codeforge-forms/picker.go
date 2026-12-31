@@ -48,6 +48,11 @@ const (
 	// pickerIndent is what comes before an option's label: the margin, the branch and the tick.
 	pickerIndent = 7
 	minLabel     = 10
+	// previewLines is the most an option's preview shows; previewRows adds the blank line under it.
+	previewLines = 2
+	previewRows  = previewLines + 1
+	// previewList is the fewest rows the list keeps beside a preview: on a shorter screen the preview goes.
+	previewList = 8
 )
 
 // grouped reports whether a Search field is shown as a picker rather than a plain list.
@@ -254,9 +259,31 @@ func (m *picker) jump(dir int) {
 	m.follow()
 }
 
+// previews reports whether the view keeps room for previews. It depends on the options and the screen, not on the
+// cursor, so the list never changes height while moving.
+func (m *picker) previews() bool {
+	return m.height >= pickerChrome+previewRows+previewList &&
+		slices.ContainsFunc(m.f.Options, func(o forms.Option) bool { return o.Preview != "" })
+}
+
+// preview is the previewRows lines for the option under the cursor, blank on a heading or with nothing to show.
+func (m *picker) preview() string {
+	lines := make([]string, previewRows)
+	if len(m.rows) > 0 && m.rows[m.cursor].opt >= 0 {
+		text := strings.Split(ansi.Strip(m.f.Options[m.rows[m.cursor].opt].Preview), "\n")
+		for i, l := range text[:min(previewLines, len(text))] {
+			lines[i] = ansi.Truncate("  "+dim+l+reset, m.width, "…")
+		}
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
 // visible is how many rows fit on screen.
 func (m *picker) visible() int {
 	n := m.height - pickerChrome
+	if m.previews() {
+		n -= previewRows
+	}
 	if m.f.Lines > 0 {
 		n = min(n, m.f.Lines)
 	}
@@ -318,6 +345,9 @@ func (m *picker) View() string {
 		position = fmt.Sprintf("%d / %d", m.cursor+1, len(m.rows))
 	}
 	b.WriteString(cut(dim+"  "+position+reset) + "\n\n")
+	if m.previews() {
+		b.WriteString(m.preview())
+	}
 	key := func(k, what string) string { return accent + k + reset + dim + " " + what + reset }
 	take := []string{key("⏎", "select")}
 	if m.f.Multi {
