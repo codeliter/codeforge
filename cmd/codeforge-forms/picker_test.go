@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -168,6 +169,50 @@ func TestPicker_ASavedValueThatIsNoLongerOfferedIsNotAnswered(t *testing.T) {
 	})
 	require.Equal(t, []string{"b", "a"}, m.values(), "the saved order of what is still offered stands")
 	require.NotContains(t, m.picked, "gone")
+}
+
+func TestPicker_PreviewsTheOptionUnderTheCursorWithoutMovingTheList(t *testing.T) {
+	tests := []struct {
+		name          string
+		width, height int
+		want          []string // shown for the option with a preview
+		without       []string
+	}{
+		{"a pane beside the list", 80, 24, []string{" │ First message", " │ fix the upload", " │ Last message", "…", " │ 1M"}, []string{"Context"}},
+		{"under a narrow list", 60, 24, []string{"  First message  fix the upload", "  Last message   long", "Context"}, []string{"│"}},
+		{"a short screen has a pane too", 80, 17, []string{" │ First message", " │ Last message", " │ 1M"}, nil},
+		{"none on a narrow, short screen", 60, 16, []string{"Context"}, []string{"First message", "│"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := testPicker(false)
+			m.f.Options[1].Preview = []forms.Excerpt{
+				{Label: "First message", Text: "fix the upload"}, {Label: "Last message", Text: strings.Repeat("long ", 200)},
+			}
+			m.Update(tea.WindowSizeMsg{Width: tt.width, Height: tt.height})
+			rows := m.visible()
+			require.NotContains(t, m.View(), "First message", "the option under the cursor has none")
+			require.Len(t, splitLines(m.View()), tt.height)
+			m.Update(tea.KeyMsg{Type: tea.KeyUp})
+			v := ansi.Strip(m.View())
+			for _, w := range tt.want {
+				require.Contains(t, v, w)
+			}
+			for _, w := range tt.without {
+				require.NotContains(t, v, w)
+			}
+			require.Len(t, splitLines(v), tt.height, "the view fills the screen and no more")
+			for _, l := range splitLines(v) {
+				require.LessOrEqual(t, ansi.StringWidth(l), tt.width)
+			}
+			require.Equal(t, rows, m.visible(), "the list keeps its height")
+			m.Update(tea.KeyMsg{Type: tea.KeyTab})
+			require.NotContains(t, m.View(), "First message", "a heading has no preview")
+			pickerKeys(m, "no such model")
+			require.Contains(t, ansi.Strip(m.View()), "Nothing matches")
+			require.Len(t, splitLines(m.View()), tt.height)
+		})
+	}
 }
 
 func TestPicker_SearchesTheDetailAndUsesTheWholeWidthWithoutOne(t *testing.T) {

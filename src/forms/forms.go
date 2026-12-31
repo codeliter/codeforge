@@ -51,6 +51,15 @@ type Option struct {
 	Group string `json:"group,omitempty"`
 	// Detail is a second column beside a grouped Search's label, such as a model's context size.
 	Detail string `json:"detail,omitempty"`
+	// Preview is shown while the option of a grouped Search is under the cursor: in a pane beside the list, the Detail
+	// below it, or on a narrow screen under the list, one line for each of the first two.
+	Preview []Excerpt `json:"preview,omitempty"`
+}
+
+// Excerpt is one text of an Option's Preview, under its label.
+type Excerpt struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
 }
 
 // Differ says a field's choice must not repeat the choice made in the field Key, with Message as the complaint.
@@ -334,9 +343,10 @@ func ShowAll(name string, a Accordion) (Shown, error) {
 // Protocol is the version of what codeforge sends codeforge-forms: 2 added an Accordion's Notes, Edits and Changes,
 // 3 the Search field, 4 the rewrite of a note of several lines, 5 the Changes with any Action key, not only KeySend, 6 the grouped Search, 7 the Steps,
 // 8 an Accordion's search, jumps, outline, a Note's place, More and marks as read (an older helper shows the same
-// review without them), 9 a Section's Targets (an older helper shows the same body, with nothing to click). The helper answers ProtocolFlag with its own, and one that cannot is 1.
+// review without them), 9 a Section's Targets (an older helper shows the same body, with nothing to click), 10 an
+// Option's Preview (an older helper shows the same list without it). The helper answers ProtocolFlag with its own, and one that cannot is 1.
 const (
-	Protocol       = 9
+	Protocol       = 10
 	editsProtocol  = 5 // 4 rewrites a note of several lines; 5 answers the rewrites and deletions with any key
 	searchProtocol = 3
 	pickerProtocol = 6 // a Search with grouped options, or one that takes several

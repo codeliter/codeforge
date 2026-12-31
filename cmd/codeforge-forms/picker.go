@@ -48,6 +48,15 @@ const (
 	// pickerIndent is what comes before an option's label: the margin, the branch and the tick.
 	pickerIndent = 7
 	minLabel     = 10
+	// previewLines is the most excerpts shown under the list; previewRows adds the blank line under them.
+	previewLines = 2
+	previewRows  = previewLines + 1
+	// paneRule is what parts the list from the pane beside it, and minPane and maxPane how wide the pane's text is.
+	paneRule = " │ "
+	minPane  = 36
+	maxPane  = 80
+	// previewList is the fewest rows the list keeps with a preview: on a shorter screen the preview goes.
+	previewList = 8
 )
 
 // grouped reports whether a Search field is shown as a picker rather than a plain list.
@@ -254,9 +263,86 @@ func (m *picker) jump(dir int) {
 	m.follow()
 }
 
+// hasPreviews reports whether any option has a preview. What makes room for one depends on the options and the screen,
+// not on the cursor, so the list keeps its size while moving.
+func (m *picker) hasPreviews() bool {
+	return slices.ContainsFunc(m.f.Options, func(o forms.Option) bool { return len(o.Preview) > 0 })
+}
+
+// listWidth is the width of the list beside a pane: its rows without their details, which the pane shows.
+func (m *picker) listWidth() int { return pickerIndent + m.labelWidth() + 1 }
+
+// split reports whether previews show in a pane beside the list: where the screen fits both.
+func (m *picker) split() bool {
+	return m.hasPreviews() && m.height >= pickerChrome+previewList &&
+		m.width >= m.listWidth()+ansi.StringWidth(paneRule)+minPane
+}
+
+// under reports whether previews show under the list, on a screen too narrow for a pane.
+func (m *picker) under() bool {
+	return m.hasPreviews() && !m.split() && m.height >= pickerChrome+previewRows+previewList
+}
+
+// current is the option under the cursor; ok is false on a heading or an empty list.
+func (m *picker) current() (o forms.Option, ok bool) {
+	if len(m.rows) == 0 || m.rows[m.cursor].opt < 0 {
+		return forms.Option{}, false
+	}
+	return m.f.Options[m.rows[m.cursor].opt], true
+}
+
+// preview is the previewRows lines under the list for the option under the cursor, blank when it has none.
+func (m *picker) preview() string {
+	lines := make([]string, previewRows)
+	o, _ := m.current()
+	texts := o.Preview[:min(previewLines, len(o.Preview))]
+	width := 0
+	for _, t := range texts {
+		width = max(width, ansi.StringWidth(t.Label))
+	}
+	for i, t := range texts {
+		pad := strings.Repeat(" ", width-ansi.StringWidth(t.Label))
+		lines[i] = ansi.Truncate("  "+dim+t.Label+pad+"  "+ansi.Strip(t.Text)+reset, m.width, "…")
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// pane is the rows lines beside the list for the option under the cursor: each excerpt wrapped under its label, then
+// the option's detail. An excerpt too long for its share of the rows ends in an ellipsis.
+func (m *picker) pane(rows int) []string {
+	lines := make([]string, 0, rows)
+	o, ok := m.current()
+	if ok {
+		width := min(maxPane, m.width-m.listWidth()-ansi.StringWidth(paneRule))
+		var details []string
+		if o.Detail != "" {
+			details = strings.Split(ansi.Wrap(ansi.Strip(o.Detail), width, ""), "\n")
+		}
+		for i, t := range o.Preview {
+			// What is left after the details, shared by the excerpts still to come, less the label and the blank line.
+			share := max(1, (rows-len(lines)-len(details))/(len(o.Preview)-i)-2) //nolint:mnd // the label and the blank
+			text := strings.Split(ansi.Wrap(ansi.Strip(t.Text), width, ""), "\n")
+			if len(text) > share {
+				text = text[:share]
+				text[share-1] = ansi.Truncate(text[share-1], width-1, "") + "…"
+			}
+			lines = append(lines, accent+ansi.Truncate(t.Label, width, "…")+reset)
+			lines = append(append(lines, text...), "")
+		}
+		for _, d := range details {
+			lines = append(lines, dim+d+reset)
+		}
+	}
+	lines = lines[:min(rows, len(lines))]
+	return append(lines, make([]string, rows-len(lines))...)
+}
+
 // visible is how many rows fit on screen.
 func (m *picker) visible() int {
 	n := m.height - pickerChrome
+	if m.under() {
+		n -= previewRows
+	}
 	if m.f.Lines > 0 {
 		n = min(n, m.f.Lines)
 	}
@@ -297,27 +383,38 @@ func (m *picker) View() string {
 	width := m.labelWidth()
 	// A tab in the header separates the label column's name from the detail column's.
 	header, detail, _ := strings.Cut(m.f.Header, "\t")
-	if detail != "" {
+	split := m.split()
+	if detail != "" && !split {
 		header += strings.Repeat(" ", max(0, width-ansi.StringWidth(header))) + "  " + detail
 	}
 	b.WriteString(cut(dim+strings.Repeat(" ", pickerIndent)+header+reset) + "\n")
 	rows := m.visible()
+	lines := make([]string, 0, rows)
 	if len(m.rows) == 0 {
-		b.WriteString(dim + "  Nothing matches. Esc clears the search." + reset + "\n")
-		rows--
+		lines = append(lines, dim+"  Nothing matches. Esc clears the search."+reset)
 	}
-	end := min(len(m.rows), m.offset+rows)
-	for i := m.offset; i < end; i++ {
-		b.WriteString(cut(m.row(i, width)) + "\n")
+	for i := m.offset; i < min(len(m.rows), m.offset+rows); i++ {
+		lines = append(lines, m.row(i, width, !split))
 	}
-	for range rows - (end - m.offset) {
-		b.WriteString("\n")
+	lines = append(lines, make([]string, rows-len(lines))...)
+	if split {
+		list := m.listWidth()
+		for i, side := range m.pane(rows) {
+			line := ansi.Truncate(lines[i], list, "…")
+			lines[i] = line + strings.Repeat(" ", list-ansi.StringWidth(line)) + dim + paneRule + reset + side
+		}
+	}
+	for _, l := range lines {
+		b.WriteString(cut(l) + "\n")
 	}
 	position := "0 / 0"
 	if len(m.rows) > 0 {
 		position = fmt.Sprintf("%d / %d", m.cursor+1, len(m.rows))
 	}
 	b.WriteString(cut(dim+"  "+position+reset) + "\n\n")
+	if m.under() {
+		b.WriteString(m.preview())
+	}
 	key := func(k, what string) string { return accent + k + reset + dim + " " + what + reset }
 	take := []string{key("⏎", "select")}
 	if m.f.Multi {
@@ -331,8 +428,8 @@ func (m *picker) View() string {
 	return b.String()
 }
 
-// row draws the heading or the option at i, with the label column width wide.
-func (m *picker) row(i, width int) string {
+// row draws the heading or the option at i, with the label column width wide, and the option's detail when asked.
+func (m *picker) row(i, width int, withDetail bool) string {
 	r := m.rows[i]
 	if r.opt < 0 {
 		arrow := "▾"
@@ -358,14 +455,18 @@ func (m *picker) row(i, width int) string {
 	}
 	label := ansi.Truncate(ansi.Strip(o.Label), width, "…")
 	pad := strings.Repeat(" ", max(0, width-ansi.StringWidth(label)))
+	detail := ""
+	if withDetail {
+		detail = "  " + o.Detail
+	}
 	if i == m.cursor {
-		return accent + "▌" + reverse + " " + branch + tick + label + pad + "  " + o.Detail + " " + reset
+		return accent + "▌" + reverse + " " + branch + tick + label + pad + detail + " " + reset
 	}
 	colour := ""
 	if m.picked[o.Value] {
 		colour = accent
 	}
-	return "  " + dim + branch + reset + colour + tick + label + reset + pad + "  " + dim + o.Detail + reset
+	return "  " + dim + branch + reset + colour + tick + label + reset + pad + dim + detail + reset
 }
 
 // showPicker runs a grouped Search field on the alternate screen and answers with the Value picked, or the Values.

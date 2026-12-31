@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/codeliter/codeforge/src/config"
+	"github.com/codeliter/codeforge/src/forms"
 	"github.com/codeliter/codeforge/src/store"
 )
 
@@ -136,6 +137,37 @@ func TestSessions_ThePickerAndTheListSeparateInterleavedModes(t *testing.T) {
 			require.Equal(t, tt.picker, picker)
 		})
 	}
+}
+
+func TestMessageExcerpt(t *testing.T) {
+	tests := []struct{ name, line, want string }{
+		{"one line, safe to print", `{"k":"user","ui":{"role":"user","content":"fix \u001b[31mthe\n\n  \"upload\" bug"}}`, `fix the "upload" bug`},
+		{"the shown text, not the model's copy", `{"k":"user","core":[{"content":"with hook notes"}],"ui":{"content":"typed"}}`, "typed"},
+		{"cut inside an escape", `{"k":"user","ui":{"content":"half \u00`, "half"},
+		{"cut inside a character", `{"k":"user","ui":{"content":"caf` + "\xc3", "caf"},
+		{"no text", `{"k":"user"}`, ""},
+		{"long", `{"k":"user","ui":{"content":"` + strings.Repeat("x", 70000), strings.Repeat("x", 599) + "…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) { require.Equal(t, tt.want, messageExcerpt([]byte(tt.line))) })
+	}
+}
+
+func TestReadSessionLog_KeepsTheFirstAndLatestMessages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log")
+	user := func(text string) string { return `{"k":"user","ui":{"content":"` + text + `"}}` + "\n" }
+	read := func(log string) (s sessionInfo) {
+		require.NoError(t, os.WriteFile(path, []byte(`{"k":"meta"}`+"\n"+log), 0o600))
+		var ok bool
+		s.Turns, s.Headless, s.First, s.Last, ok = readSessionLog(path)
+		require.True(t, ok)
+		return s
+	}
+	require.Equal(t, sessionInfo{Turns: 3, First: "one", Last: "three"}, read(user("one")+user("two")+user("three")))
+	first, last := forms.Excerpt{Label: "First message", Text: "one"}, forms.Excerpt{Label: "Last message", Text: "three"}
+	require.Equal(t, []forms.Excerpt{first, last}, sessionPreview(sessionInfo{First: "one", Last: "three"}))
+	require.Equal(t, []forms.Excerpt{first}, sessionPreview(read(user("one"))), "one message is not shown twice")
+	require.Empty(t, sessionPreview(read("")))
 }
 
 func TestSplitDetails_ASessionLineSplitsWhereItsDetailsStart(t *testing.T) {
