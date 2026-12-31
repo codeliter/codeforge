@@ -51,9 +51,15 @@ type Option struct {
 	Group string `json:"group,omitempty"`
 	// Detail is a second column beside a grouped Search's label, such as a model's context size.
 	Detail string `json:"detail,omitempty"`
-	// Preview is shown under the list of a grouped Search while the option is under the cursor: at most two lines, each
-	// cut to the screen.
-	Preview string `json:"preview,omitempty"`
+	// Preview is shown while the option of a grouped Search is under the cursor: in a pane beside the list, the Detail
+	// below it, or on a narrow screen under the list, one line for each of the first two.
+	Preview []Excerpt `json:"preview,omitempty"`
+}
+
+// Excerpt is one text of an Option's Preview, under its label.
+type Excerpt struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
 }
 
 // Differ says a field's choice must not repeat the choice made in the field Key, with Message as the complaint.

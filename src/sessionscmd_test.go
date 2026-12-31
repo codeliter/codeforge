@@ -101,7 +101,7 @@ func TestListSessions_NewestFirstAndOnlyWhatCanBeOpened(t *testing.T) {
 	require.Equal(t, sessionInfo{
 		ID: "new-review", Dir: wd, Mode: modeReview, Title: "Review PR #3", Model: "subscriptions/claude-opus-5-5", Headless: true,
 		Started: sessions[0].Started, Updated: sessions[0].Updated, Turns: 1, Cost: 1.5,
-		First: strings.Repeat("x", 299) + "…",
+		First: strings.Repeat("x", 599) + "…",
 	}, sessions[0])
 	require.Equal(t, 3, sessions[1].Turns, "turns are counted on lines longer than the read buffer too")
 

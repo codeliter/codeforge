@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/codeliter/codeforge/src/config"
+	"github.com/codeliter/codeforge/src/forms"
 	"github.com/codeliter/codeforge/src/store"
 )
 
@@ -145,7 +146,7 @@ func TestMessageExcerpt(t *testing.T) {
 		{"cut inside an escape", `{"k":"user","ui":{"content":"half \u00`, "half"},
 		{"cut inside a character", `{"k":"user","ui":{"content":"caf` + "\xc3", "caf"},
 		{"no text", `{"k":"user"}`, ""},
-		{"long", `{"k":"user","ui":{"content":"` + strings.Repeat("x", 70000), strings.Repeat("x", 299) + "…"},
+		{"long", `{"k":"user","ui":{"content":"` + strings.Repeat("x", 70000), strings.Repeat("x", 599) + "…"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { require.Equal(t, tt.want, messageExcerpt([]byte(tt.line))) })
@@ -163,8 +164,9 @@ func TestReadSessionLog_KeepsTheFirstAndLatestMessages(t *testing.T) {
 		return s
 	}
 	require.Equal(t, sessionInfo{Turns: 3, First: "one", Last: "three"}, read(user("one")+user("two")+user("three")))
-	require.Equal(t, "First message  one\nLast message   three", sessionPreview(sessionInfo{First: "one", Last: "three"}))
-	require.Equal(t, "First message  one", sessionPreview(read(user("one"))), "one message is not shown twice")
+	first, last := forms.Excerpt{Label: "First message", Text: "one"}, forms.Excerpt{Label: "Last message", Text: "three"}
+	require.Equal(t, []forms.Excerpt{first, last}, sessionPreview(sessionInfo{First: "one", Last: "three"}))
+	require.Equal(t, []forms.Excerpt{first}, sessionPreview(read(user("one"))), "one message is not shown twice")
 	require.Empty(t, sessionPreview(read("")))
 }
 

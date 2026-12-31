@@ -176,15 +176,15 @@ func sessionOptions(sessions []sessionInfo, now time.Time, all bool) []forms.Opt
 
 // sessionPreview is the excerpt the picker shows of the session under the cursor: what the user asked first, and what
 // they said last, which is where they left off.
-func sessionPreview(s sessionInfo) string {
-	var lines []string
+func sessionPreview(s sessionInfo) []forms.Excerpt {
+	var texts []forms.Excerpt
 	if s.First != "" {
-		lines = append(lines, "First message  "+s.First)
+		texts = append(texts, forms.Excerpt{Label: "First message", Text: s.First})
 	}
 	if s.Last != "" {
-		lines = append(lines, "Last message   "+s.Last)
+		texts = append(texts, forms.Excerpt{Label: "Last message", Text: s.Last})
 	}
-	return strings.Join(lines, "\n")
+	return texts
 }
 
 // splitDetails splits a session line into its columns and the details after them. The columns are a fixed width, so
@@ -395,7 +395,7 @@ func messageExcerpt(line []byte) string {
 	if !found {
 		return ""
 	}
-	const maxRaw, maxExcerpt = 4096, 300
+	const maxRaw, maxExcerpt = 4096, 600
 	raw = raw[:min(maxRaw, len(raw))]
 	end := 0
 	for end < len(raw) && raw[end] != '"' {
